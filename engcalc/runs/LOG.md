@@ -24,3 +24,12 @@ rescored with the current grader (d1ba13d), from the recorded replies.
 | 2026-12-06 | 1802819 (rescored, thin-space fix) | real-high-s0 | real (60) | B200 | meta-models/Muse-Glimmer-30B | high | 0 | 0.967 | 0.967 | 2865 | 2645 | 0.000 | 0 | 3.5 | 0.46 | 0.0079 |
 | 2026-12-06 | 1802819 (rescored, thin-space fix) | real-low-s0 | real (60) | B200 | meta-models/Muse-Glimmer-30B | low | 0 | 0.967 | 0.967 | 736 | 494 | 0.000 | 0 | 1.6 | 0.21 | 0.0037 |
 | 2026-12-06 | 1802819 (rescored, thin-space fix) | real-medium-s0 | real (60) | B200 | meta-models/Muse-Glimmer-30B | medium | 0 | 0.933 | 0.933 | 1455 | 1209 | 0.000 | 0 | 2.1 | 0.27 | 0.0049 |
+| 2026-12-07 | 94ff462 | full-high-s0 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | high | 0 | 0.990 | 0.987 | 8152 | 7778 | 0.005 | 0 | 22.3 | 2.84 | 0.0029 |
+| 2026-12-07 | 94ff462 | full-high-s1 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | high | 1 | 0.984 | 0.981 | 8080 | 7705 | 0.006 | 0 | 22.5 | 2.87 | 0.0029 |
+| 2026-12-07 | 94ff462 | full-high-s2 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | high | 2 | 0.989 | 0.991 | 8161 | 7785 | 0.005 | 0 | 22.0 | 2.80 | 0.0028 |
+| 2026-12-07 | 94ff462 | full-low-s0 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | low | 0 | 0.939 | 0.945 | 1789 | 1324 | 0.007 | 0 | 9.9 | 1.26 | 0.0013 |
+| 2026-12-07 | 94ff462 | full-low-s1 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | low | 1 | 0.948 | 0.947 | 1718 | 1248 | 0.005 | 0 | 9.0 | 1.14 | 0.0012 |
+| 2026-12-07 | 94ff462 | full-low-s2 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | low | 2 | 0.948 | 0.951 | 1615 | 1145 | 0.001 | 0 | 8.9 | 1.13 | 0.0012 |
+| 2026-12-07 | 94ff462 | full-medium-s0 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 0 | 0.976 | 0.968 | 3763 | 3348 | 0.003 | 0 | 12.4 | 1.58 | 0.0016 |
+| 2026-12-07 | 94ff462 | full-medium-s1 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 1 | 0.976 | 0.970 | 3825 | 3413 | 0.004 | 0 | 14.8 | 1.88 | 0.0019 |
+| 2026-12-07 | 94ff462 | full-medium-s2 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 2 | 0.979 | 0.975 | 3829 | 3414 | 0.002 | 0 | 12.3 | 1.57 | 0.0016 |

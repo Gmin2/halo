@@ -40,7 +40,16 @@ assistant that checks building design calcs against the code", so the headline i
 - floor: trained low >= base high on that slice; no task drops more than 2 points at any effort, read per task over
   hard + expert (n = 50), because one item is 4 points at n = 25; the real set does not drop more than 2 points.
 - secondary, reported as before: all hard + expert (400), expert (100), all 1000, single-answer 600, real set.
-- base numbers for v2 come from the base-v2 run and go here before any trained run.
+- base-v2 (2026-12-07, `runs/base-v2-report.md`, $17.08), written here before any trained run:
+
+  | slice | low | medium | high |
+  |---|---|---|---|
+  | **building hard + expert (200), headline** | **0.867 ± 0.015, 2.8k tok** | 0.913 ± 0.020, 5.5k | **0.970 ± 0.013, 12.7k** |
+  | all hard + expert (400) | 0.901 ± 0.008, 2.4k | 0.950 ± 0.007, 5.0k | 0.980 ± 0.007, 11.2k |
+  | all 1000 | 0.945 ± 0.005, 1.7k | 0.977 ± 0.002, 3.8k | 0.988 ± 0.003, 8.1k |
+
+  the bar: trained low on the headline slice at least 0.970 (base high), at about low's token cost (base high
+  spends 4.5x the tokens). the submitted eval_command reports all 1000 at low: base 0.945.
 
 | task | domain | what it asks | public source |
 |---|---|---|---|
