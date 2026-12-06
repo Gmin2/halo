@@ -175,7 +175,12 @@ flight. the same sampling settings are used for the base and the trained model.
 submitted eval: the organizers give one run of our eval (one seed, grading included) 2 hours on the gpu we ask
 for. the submitted `eval_command` is the 1000 items of eval v2, one seed per run (the organizers pass --seed 0, 1, 2):
 
-    python -m engcalc.evaluate --items data/eval.jsonl --effort high --seed 0 --time-budget 100 --grace 5 --out runs/submit
+    python -m engcalc.evaluate --items data/eval.jsonl --effort low --seed $SEED --time-budget 100 --grace 5 --out runs/submit-s$SEED
+
+it runs at low effort because that is the headline: base low vs ours low. result.value and result.baseline in
+submission.yaml are `ALL/all` acc at low over seeds 0-2. the claim "trained low >= base high" and its token counts go
+in the writeup and SUBMISSION.md, with the same command at `--effort high` beside it so anyone can rerun the base
+high number. the command never runs both levels.
 
 no new request starts after `--time-budget` minutes, and requests still in flight are cut at budget + grace
 (timeouts and retries are capped to that), so the run ends by about 105 minutes even if the server hangs. the
