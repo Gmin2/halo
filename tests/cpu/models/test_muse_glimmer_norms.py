@@ -6,8 +6,9 @@ import torch
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 from transformers.models.muse_glimmer.configuration_muse_glimmer import MuseGlimmerTextConfig
 
+from halo.models import kernel_warmups
 from halo.models.families import muse_glimmer
-from halo.models.families.muse_glimmer import apply_muse_glimmer_patches
+from halo.models.families.muse_glimmer import apply_muse_glimmer_patches, warm_muse_glimmer_norms
 from tests.common.models import TINY_MUSE_GLIMMER_TEXT_CONFIG
 
 _CENTERED = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm
@@ -93,9 +94,19 @@ def test_text_model_loss_and_grads_match_upstream():
         torch.testing.assert_close(patched_grads[name], grad, rtol=5e-2, atol=5e-3, msg=name)
 
 
+def test_the_warm_up_is_registered_and_inert_off_cuda(monkeypatch):
+    monkeypatch.setattr(kernel_warmups, "_warmups", [])
+    apply_muse_glimmer_patches()
+    assert kernel_warmups._warmups == [warm_muse_glimmer_norms]
+    config = MuseGlimmerTextConfig(**TINY_MUSE_GLIMMER_TEXT_CONFIG)
+    warm_muse_glimmer_norms(modeling_muse_glimmer.MuseGlimmerTextModel(config))
+
+
 def test_the_opt_out_keeps_upstream(monkeypatch):
     monkeypatch.setenv("HALO_MUSE_GLIMMER_KERNELS", "0")
+    monkeypatch.setattr(kernel_warmups, "_warmups", [])
     apply_muse_glimmer_patches()
+    assert kernel_warmups._warmups == []
     assert _CENTERED.forward is muse_glimmer.UPSTREAM_CENTERED_RMS_NORM_FORWARD
     assert _PLAIN.forward is muse_glimmer.UPSTREAM_RMS_NORM_FORWARD
 

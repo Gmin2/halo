@@ -1,13 +1,15 @@
-"""Muse Glimmer's RMS norms through torch's fused kernel at the release's precision: the input upcast to fp32, the
-centered norms' ``1 + w`` multiplied in fp32 inside the kernel, one cast back. Upstream runs each norm as some eight
-eager kernels per pass. ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
+"""Muse Glimmer's RMS norms in one kernel a pass at the release's precision: the input read in its own dtype and
+normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, one cast back. Upstream runs each norm
+as some eight eager kernels a pass over fp32 copies. ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
 
 import torch
 import torch.nn.functional as F
+from liger_kernel.ops.rms_norm import LigerRMSNormFunction
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.env import env_flag
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 
 # The forwards transformers ships, before apply_muse_glimmer_patches replaces them.
@@ -15,23 +17,59 @@ UPSTREAM_CENTERED_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenter
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 
 
+def _rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
+    """``x * rsqrt(mean(x²) + eps) * (offset + w)`` in fp32, cast back once: Liger's Gemma-mode kernel on CUDA, which
+    reads ``x`` in its own dtype and saves only it and the per-row rstd, else torch's fused kernel on an fp32 copy."""
+    if x.is_cuda:
+        return LigerRMSNormFunction.apply(x, weight, eps, offset, "gemma", False, None)
+    scale = None if weight is None else offset + weight.float()
+    return F.rms_norm(x.float(), (x.shape[-1],), scale, eps).type_as(x)
+
+
 def _centered_rms_norm_forward(self, x: torch.Tensor) -> torch.Tensor:
-    return F.rms_norm(x.float(), (x.shape[-1],), 1.0 + self.weight.float(), self.eps).type_as(x)
+    return _rms_norm(x, self.weight, self.eps, 1.0)
 
 
 def _rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-    weight = self.weight.float() if self.with_scale else None
-    return F.rms_norm(hidden_states.float(), (hidden_states.shape[-1],), weight, self.eps).type_as(hidden_states)
+    return _rms_norm(hidden_states, self.weight if self.with_scale else None, self.eps, 0.0)
 
 
 def muse_glimmer_kernels_enabled() -> bool:
     return env_flag("HALO_MUSE_GLIMMER_KERNELS", True)
 
 
+def _norm_layouts(model: torch.nn.Module) -> set[tuple[int, bool, float]]:
+    """(width, weighted, offset) of every norm ``model`` runs; a weightless norm's width is its input's, the text
+    config's head and hidden sizes."""
+    text = model.config.get_text_config()
+    layouts = {(text.head_dim, False, 0.0), (text.hidden_size, False, 0.0)}
+    for module in model.modules():
+        if isinstance(module, modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm):
+            layouts.add((module.weight.numel(), True, 1.0))
+        elif isinstance(module, modeling_muse_glimmer.MuseGlimmerRMSNorm) and module.with_scale:
+            layouts.add((module.weight.numel(), True, 0.0))
+    return layouts
+
+
+def warm_muse_glimmer_norms(model: torch.nn.Module) -> None:
+    """Compile the norm kernel, forward and backward, for every layout ``model`` runs in its weights' dtype, so no
+    step compiles one. Rank-local, no collective; a no-op off CUDA, with the knob off, or for another family."""
+    param = next(model.parameters(), None)
+    if not muse_glimmer_kernels_enabled() or param is None or param.device.type != "cuda":
+        return
+    if not any(isinstance(m, modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm) for m in model.modules()):
+        return
+    for width, weighted, offset in sorted(_norm_layouts(model)):
+        x = torch.zeros(1, width, dtype=param.dtype, device=param.device, requires_grad=True)
+        weight = torch.zeros(width, dtype=param.dtype, device=param.device) if weighted else None
+        _rms_norm(x, weight, 1e-6, offset).sum().backward()
+
+
 def apply_muse_glimmer_patches() -> None:
     """Idempotent; inert under ``HALO_MUSE_GLIMMER_KERNELS=0``."""
     if not muse_glimmer_kernels_enabled():
         return
+    register_kernel_warmup(warm_muse_glimmer_norms)
     for owner, upstream, forward, expected in (
         (
             modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm,

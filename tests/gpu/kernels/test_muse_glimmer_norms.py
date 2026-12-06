@@ -1,14 +1,16 @@
 #!/usr/bin/env python
-"""Muse Glimmer's norms on torch's fused RMSNorm match upstream's eager forward and backward on CUDA, at the release's
-widths and at short and odd lengths, in fewer kernels and no more memory."""
+"""Muse Glimmer's one-kernel norms match upstream's eager forward and backward on CUDA, at the release's widths and at
+short and odd lengths, in fewer kernels and no more memory, and the load-time warm-up compiles them on a model."""
 
 import torch
 from torch.profiler import ProfilerActivity, profile
 from transformers.models.muse_glimmer import modeling_muse_glimmer
+from transformers.models.muse_glimmer.configuration_muse_glimmer import MuseGlimmerTextConfig
 
 from halo.models.families import muse_glimmer
-from halo.models.families.muse_glimmer import apply_muse_glimmer_patches
+from halo.models.families.muse_glimmer import apply_muse_glimmer_patches, warm_muse_glimmer_norms
 from tests.common.harness import gpu_test_main, record_check
+from tests.common.models import TINY_MUSE_GLIMMER_TEXT_CONFIG
 from tests.common.numerics import max_abs_rel_err
 from tests.common.rank_log import log
 
@@ -92,6 +94,15 @@ def test_fewer_kernels_and_no_more_memory() -> None:
     assert peak <= upstream_peak, (upstream_peak, peak)
 
 
+def test_warm_up_runs_on_a_model() -> None:
+    _set_upstream(False)
+    config = MuseGlimmerTextConfig(**TINY_MUSE_GLIMMER_TEXT_CONFIG)
+    model = modeling_muse_glimmer.MuseGlimmerTextModel(config).cuda().to(torch.bfloat16)
+    warm_muse_glimmer_norms(model)
+    ids = torch.randint(0, config.vocab_size, (1, 11), device="cuda")
+    model(input_ids=ids).last_hidden_state.float().sum().backward()
+
+
 @gpu_test_main(exact_world_size=1, prefix="muse_glimmer_norms", partial_state=False)
 def run(ctx) -> dict:
     checks: dict[str, bool] = {}
@@ -102,6 +113,7 @@ def run(ctx) -> dict:
         record_check(checks, f"qk[{rows}]", lambda: test_qk_norm_matches_upstream(rows))
         record_check(checks, f"final[{rows}]", lambda: test_final_norm_matches_upstream(rows))
     record_check(checks, "fewer_kernels_and_no_more_memory", test_fewer_kernels_and_no_more_memory)
+    record_check(checks, "warm_up_runs_on_a_model", test_warm_up_runs_on_a_model)
     _set_upstream(True)
     return {"checks": checks}
 
