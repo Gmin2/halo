@@ -173,7 +173,7 @@ on the reasoning text. defaults: temperature 0.6, top_p 0.95, max_tokens 32768 (
 flight. the same sampling settings are used for the base and the trained model.
 
 submitted eval: the organizers give one run of our eval (one seed, grading included) 2 hours on the gpu we ask
-for. the submitted `eval_command` is the 900 items at high effort, one seed:
+for. the submitted `eval_command` is the 1000 items of eval v2, one seed per run (the organizers pass --seed 0, 1, 2):
 
     python -m engcalc.evaluate --items data/eval.jsonl --effort high --seed 0 --time-budget 100 --grace 5 --out runs/submit
 
