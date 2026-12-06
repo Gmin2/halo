@@ -12,16 +12,25 @@ from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 
+# Liger's norm costs some 200 us a forward and backward at any size on a B300, torch's grows with the input: Liger is
+# the faster from about a 4k row of the hidden norms or the query norm.
+LIGER_NORM_MIN_ELEMENTS = 1 << 24
+
 # The forwards transformers ships, before apply_muse_glimmer_patches replaces them.
 UPSTREAM_CENTERED_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 
 
+def _liger_rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
+    return LigerRMSNormFunction.apply(x, weight, eps, offset, "gemma", False, None)
+
+
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
-    """``x * rsqrt(mean(x²) + eps) * (offset + w)`` in fp32, cast back once: Liger's Gemma-mode kernel on CUDA, which
-    reads ``x`` in its own dtype and saves only it and the per-row rstd, else torch's fused kernel on an fp32 copy."""
-    if x.is_cuda:
-        return LigerRMSNormFunction.apply(x, weight, eps, offset, "gemma", False, None)
+    """``x * rsqrt(mean(x²) + eps) * (offset + w)`` in fp32, cast back once: Liger's Gemma-mode kernel on a large CUDA
+    input, which reads ``x`` in its own dtype and saves only it and the per-row rstd, else torch's fused kernel on an
+    fp32 copy, which is faster below Liger's fixed cost."""
+    if x.is_cuda and x.numel() >= LIGER_NORM_MIN_ELEMENTS:
+        return _liger_rms_norm(x, weight, eps, offset)
     scale = None if weight is None else offset + weight.float()
     return F.rms_norm(x.float(), (x.shape[-1],), scale, eps).type_as(x)
 
@@ -52,17 +61,20 @@ def _norm_layouts(model: torch.nn.Module) -> set[tuple[int, bool, float]]:
 
 
 def warm_muse_glimmer_norms(model: torch.nn.Module) -> None:
-    """Compile the norm kernel, forward and backward, for every layout ``model`` runs in its weights' dtype, so no
-    step compiles one. Rank-local, no collective; a no-op off CUDA, with the knob off, or for another family."""
+    """Compile Liger's norm kernels, forward and backward, for every layout ``model`` runs in its weights' dtype, so no
+    step compiles one: the per-row kernels, and for a narrow norm the row-block ones Liger picks from 32,768 rows, each
+    at a row count divisible by 16 and at one that is not. Rank-local, no collective; a no-op off CUDA, with the knob
+    off, or for another family."""
     param = next(model.parameters(), None)
     if not muse_glimmer_kernels_enabled() or param is None or param.device.type != "cuda":
         return
     if not any(isinstance(m, modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm) for m in model.modules()):
         return
     for width, weighted, offset in sorted(_norm_layouts(model)):
-        x = torch.zeros(1, width, dtype=param.dtype, device=param.device, requires_grad=True)
         weight = torch.zeros(width, dtype=param.dtype, device=param.device) if weighted else None
-        _rms_norm(x, weight, 1e-6, offset).sum().backward()
+        for rows in (16, 17, 32768, 32769) if width <= 256 else (16, 17):
+            x = torch.zeros(rows, width, dtype=param.dtype, device=param.device, requires_grad=True)
+            _liger_rms_norm(x, weight, 1e-6, offset).sum().backward()
 
 
 def apply_muse_glimmer_patches() -> None:
