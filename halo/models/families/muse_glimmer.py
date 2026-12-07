@@ -96,6 +96,9 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     if name not in self.lora_A or name in self.lora_variant or self.lora_B[name].bias is not None:
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
     lora_A, weight = self.lora_A[name], self.lora_B[name].weight
+    # A sharded (DTensor) or quantized input or up projection keeps peft's path.
+    if type(weight) is not torch.nn.Parameter or type(x) is not torch.Tensor:
+        return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
     result = self.base_layer(x)
     hidden = lora_A(self.lora_dropout[name](self._cast_input_dtype(x, lora_A.weight.dtype)))
     if not result.dtype == hidden.dtype == weight.dtype:
@@ -172,7 +175,7 @@ def apply_muse_glimmer_patches() -> None:
         verify_upstream_parameters(
             UPSTREAM_LORA_LINEAR_FORWARD, ("self", "x", "args", "kwargs"), "_lora_linear_forward"
         )
-        lora_layer.Linear.forward = _lora_linear_forward
+        patch_layer_forward(lora_layer.Linear, _lora_linear_forward)
     for owner, upstream, forward, expected in (
         (
             modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm,

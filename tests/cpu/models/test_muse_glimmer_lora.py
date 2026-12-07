@@ -8,6 +8,7 @@ from peft.tuners.lora import layer as lora_layer
 
 from halo.models.families import muse_glimmer
 from halo.models.families.muse_glimmer import apply_muse_glimmer_patches
+from tests.common.numerics import max_abs_rel_err
 
 
 @pytest.fixture(autouse=True)
@@ -45,9 +46,10 @@ def _run(model, x):
     return out.detach(), x.grad, layer.lora_A["default"].weight.grad, layer.lora_B["default"].weight.grad
 
 
-@pytest.mark.parametrize(("dtype", "rtol", "atol"), [(torch.float32, 1e-5, 1e-6), (torch.bfloat16, 2e-2, 2e-2)])
+# One rounding where peft has three (matmul, scale, add): at a scale like 7/8, bf16 elements land an ulp apart.
+@pytest.mark.parametrize(("dtype", "tol"), [(torch.float32, 1e-6), (torch.bfloat16, 1.6e-2)])
 @pytest.mark.parametrize("alpha", [16, 7])
-def test_fused_forward_matches_peft(dtype, rtol, atol, alpha):
+def test_fused_forward_matches_peft(dtype, tol, alpha):
     model = _model(dtype, alpha)
     x = torch.randn(2, 9, 48).to(dtype)
     expected = _run(model, x)
@@ -55,7 +57,7 @@ def test_fused_forward_matches_peft(dtype, rtol, atol, alpha):
     assert lora_layer.Linear.forward is muse_glimmer._lora_linear_forward
     for got, want in zip(_run(model, x), expected, strict=True):
         assert got.dtype == want.dtype
-        torch.testing.assert_close(got, want, rtol=rtol, atol=atol)
+        assert max_abs_rel_err(got, want) <= tol
 
 
 def test_disabled_and_merged_adapters_take_peft(monkeypatch):
@@ -63,10 +65,11 @@ def test_disabled_and_merged_adapters_take_peft(monkeypatch):
     x = torch.randn(1, 5, 48)
     apply_muse_glimmer_patches()
     calls = []
+    peft_forward = muse_glimmer.UPSTREAM_LORA_LINEAR_FORWARD
 
     def upstream(self, x, *args, **kwargs):
         calls.append(self)
-        return muse_glimmer.UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
+        return peft_forward(self, x, *args, **kwargs)
 
     monkeypatch.setattr(muse_glimmer, "UPSTREAM_LORA_LINEAR_FORWARD", upstream)
     model.eval()
