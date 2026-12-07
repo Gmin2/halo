@@ -1,7 +1,8 @@
 """Muse Glimmer's RMS norms in one kernel a pass at the release's precision: the input read in its own dtype and
 normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, one cast back. Upstream runs each norm
-as some eight eager kernels a pass over fp32 copies. A LoRA layer adds its low-rank product to the base output in one
-addmm. ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
+as some eight eager kernels a pass over fp32 copies. Attention runs the query and key norms, the query scale and the
+rotary embedding in one Triton kernel each, and a LoRA layer adds its low-rank product to the base output in one addmm.
+``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
 
 import torch
 import torch.nn.functional as F
@@ -10,6 +11,7 @@ from peft.tuners.lora import layer as lora_layer
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.env import env_flag
+from halo.kernels.qk_norm_rope import qk_norm_rope, supports_qk_norm_rope
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
@@ -22,6 +24,7 @@ LIGER_NORM_MIN_ELEMENTS = 1 << 24
 UPSTREAM_CENTERED_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 UPSTREAM_LORA_LINEAR_FORWARD = lora_layer.Linear.forward
+UPSTREAM_ATTENTION_FORWARD = modeling_muse_glimmer.MuseGlimmerTextAttention.forward
 
 
 def _liger_rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
@@ -46,6 +49,42 @@ def _rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
     return _rms_norm(hidden_states, self.weight if self.with_scale else None, self.eps, 0.0)
 
 
+def _attention_forward(self, hidden_states, position_embeddings=None, attention_mask=None, cache=None, **kwargs):
+    """Upstream's forward with the query norm, scale and rotary embedding in one kernel, and the key's in another,
+    where upstream runs some twenty kernels for each over fp32 copies. With a cache, a weighted qk norm or inputs the
+    kernel does not take, upstream's."""
+    cos, sin = position_embeddings if position_embeddings is not None else (None, None)
+    if (
+        cache is not None
+        or self.qk_norm.with_scale
+        or not supports_qk_norm_rope(hidden_states, self.head_dim, cos, sin)
+    ):
+        return UPSTREAM_ATTENTION_FORWARD(self, hidden_states, position_embeddings, attention_mask, cache, **kwargs)
+    input_shape = hidden_states.shape[:-1]
+    hidden_shape = (*input_shape, -1, self.head_dim)
+    eps = self.qk_norm.eps
+    query_states = qk_norm_rope(self.q_proj(hidden_states).view(hidden_shape), cos, sin, eps, self.qk_scale_factor)
+    key_states = qk_norm_rope(self.k_proj(hidden_states).view(hidden_shape), cos, sin, eps)
+    value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+    attention_interface = modeling_muse_glimmer.ALL_ATTENTION_FUNCTIONS.get_interface(
+        self.config._attn_implementation, modeling_muse_glimmer.eager_attention_forward
+    )
+    attn_output, attn_weights = attention_interface(
+        self,
+        query_states.transpose(1, 2),
+        key_states.transpose(1, 2),
+        value_states,
+        attention_mask,
+        dropout=self.attention_dropout if self.training else 0.0,
+        scaling=self.scaling,
+        sliding_window=self.sliding_window,
+        **kwargs,
+    )
+    attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+    attn_output = attn_output * torch.sigmoid(self.gate_proj(hidden_states))
+    return self.o_proj(attn_output), attn_weights
+
+
 def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
     """peft's forward for one plain adapter with the up projection, its scale and the add to the base output in one
     addmm, where peft runs a matmul, a multiply and an add over [tokens, out] and keeps one more such tensor alive.
@@ -62,7 +101,10 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     if not result.dtype == hidden.dtype == weight.dtype:
         return (result + self.lora_B[name](hidden) * self.scaling[name]).to(result.dtype)
     out = torch.addmm(
-        result.reshape(-1, result.shape[-1]), hidden.reshape(-1, hidden.shape[-1]), weight.t(), alpha=self.scaling[name]
+        result.reshape(-1, result.shape[-1]),
+        hidden.reshape(-1, hidden.shape[-1]),
+        weight.t(),
+        alpha=self.scaling[name],
     )
     return out.view(result.shape)
 
@@ -101,14 +143,35 @@ def warm_muse_glimmer_norms(model: torch.nn.Module) -> None:
             _liger_rms_norm(x, weight, 1e-6, offset).sum().backward()
 
 
+def warm_muse_glimmer_qk_kernel(model: torch.nn.Module) -> None:
+    """Compile the fused qk kernel, forward and backward, for the query and key head counts in the weights' dtype, at a
+    row count divisible by 16 and one that is not. A no-op off CUDA, with the knob off, or for another family."""
+    param = next(model.parameters(), None)
+    if not muse_glimmer_kernels_enabled() or param is None or param.device.type != "cuda":
+        return
+    if not any(isinstance(m, modeling_muse_glimmer.MuseGlimmerTextAttention) for m in model.modules()):
+        return
+    text = model.config.get_text_config()
+    for heads in sorted({text.num_attention_heads, text.num_key_value_heads}):
+        for tokens in (8, 9):
+            x = torch.zeros(1, tokens, heads, text.head_dim, dtype=param.dtype, device=param.device)
+            table = torch.zeros(1, tokens, text.head_dim, dtype=param.dtype, device=param.device)
+            if not supports_qk_norm_rope(table, text.head_dim, table, table):
+                return
+            qk_norm_rope(x.requires_grad_(), table, table, 1e-6, 2.0).sum().backward()
+
+
 def apply_muse_glimmer_patches() -> None:
     """Idempotent; inert under ``HALO_MUSE_GLIMMER_KERNELS=0``."""
     if not muse_glimmer_kernels_enabled():
         return
     register_kernel_warmup(warm_muse_glimmer_norms)
+    register_kernel_warmup(warm_muse_glimmer_qk_kernel)
     # peft's class, so every adapter in the process; one model is loaded a run, and this one is Glimmer.
     if lora_layer.Linear.forward is not _lora_linear_forward:
-        verify_upstream_parameters(UPSTREAM_LORA_LINEAR_FORWARD, ("self", "x", "args", "kwargs"), "_lora_linear_forward")
+        verify_upstream_parameters(
+            UPSTREAM_LORA_LINEAR_FORWARD, ("self", "x", "args", "kwargs"), "_lora_linear_forward"
+        )
         lora_layer.Linear.forward = _lora_linear_forward
     for owner, upstream, forward, expected in (
         (
@@ -122,6 +185,12 @@ def apply_muse_glimmer_patches() -> None:
             UPSTREAM_RMS_NORM_FORWARD,
             _rms_norm_forward,
             ("self", "hidden_states"),
+        ),
+        (
+            modeling_muse_glimmer.MuseGlimmerTextAttention,
+            UPSTREAM_ATTENTION_FORWARD,
+            _attention_forward,
+            ("self", "hidden_states", "position_embeddings", "attention_mask", "cache", "kwargs"),
         ),
     ):
         if owner.forward is forward:

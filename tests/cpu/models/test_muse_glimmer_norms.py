@@ -24,6 +24,7 @@ def upstream_forwards():
     _CENTERED.forward = muse_glimmer.UPSTREAM_CENTERED_RMS_NORM_FORWARD
     _PLAIN.forward = muse_glimmer.UPSTREAM_RMS_NORM_FORWARD
     lora_layer.Linear.forward = muse_glimmer.UPSTREAM_LORA_LINEAR_FORWARD
+    modeling_muse_glimmer.MuseGlimmerTextAttention.forward = muse_glimmer.UPSTREAM_ATTENTION_FORWARD
 
 
 def _output_and_grad(module: torch.nn.Module, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -99,7 +100,7 @@ def test_text_model_loss_and_grads_match_upstream():
 def test_the_warm_up_is_registered_and_inert_off_cuda(monkeypatch):
     monkeypatch.setattr(kernel_warmups, "_warmups", [])
     apply_muse_glimmer_patches()
-    assert kernel_warmups._warmups == [warm_muse_glimmer_norms]
+    assert warm_muse_glimmer_norms in kernel_warmups._warmups
     config = MuseGlimmerTextConfig(**TINY_MUSE_GLIMMER_TEXT_CONFIG)
     warm_muse_glimmer_norms(modeling_muse_glimmer.MuseGlimmerTextModel(config))
 
