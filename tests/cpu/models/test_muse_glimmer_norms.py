@@ -3,6 +3,7 @@ gradients on norms and on a whole text model, and stays off under ``HALO_MUSE_GL
 
 import pytest
 import torch
+from peft.tuners.lora import layer as lora_layer
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 from transformers.models.muse_glimmer.configuration_muse_glimmer import MuseGlimmerTextConfig
 
@@ -22,6 +23,7 @@ def upstream_forwards():
     yield
     _CENTERED.forward = muse_glimmer.UPSTREAM_CENTERED_RMS_NORM_FORWARD
     _PLAIN.forward = muse_glimmer.UPSTREAM_RMS_NORM_FORWARD
+    lora_layer.Linear.forward = muse_glimmer.UPSTREAM_LORA_LINEAR_FORWARD
 
 
 def _output_and_grad(module: torch.nn.Module, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
