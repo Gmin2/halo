@@ -80,9 +80,12 @@ def test_fused_loss_matches_upstream(num_items):
     model = _model()
     ids, labels = _labelled(model)
     kwargs = {} if num_items is None else {"num_items_in_batch": torch.tensor(num_items)}
-    expected, expected_grads = _step(model, ids, labels, **kwargs)
+    # The other patches on both sides, so the head path is the only difference.
     apply_muse_glimmer_patches()
     assert _CAUSAL_LM.forward is muse_glimmer._causal_lm_forward
+    _CAUSAL_LM.forward = muse_glimmer.UPSTREAM_CAUSAL_LM_FORWARD
+    expected, expected_grads = _step(model, ids, labels, **kwargs)
+    apply_muse_glimmer_patches()
     out, grads = _step(model, ids, labels, **kwargs)
     assert out.logits is None
     torch.testing.assert_close(out.loss, expected.loss, rtol=1e-5, atol=1e-6)
@@ -102,7 +105,7 @@ def test_other_forwards_keep_upstream_logits():
     assert model(input_ids=ids).logits is not None
     with torch.no_grad():
         assert model(input_ids=ids, labels=labels).logits is not None
-    assert model(input_ids=ids, labels=labels, logits_to_keep=1).logits is not None
+    assert model(input_ids=ids, logits_to_keep=1).logits.shape[1] == 1
 
 
 def test_a_head_the_kernel_cannot_take_keeps_upstream(monkeypatch):
