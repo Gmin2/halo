@@ -1,12 +1,14 @@
 """Muse Glimmer's RMS norms in one kernel a pass at the release's precision: the input read in its own dtype and
 normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, one cast back. Upstream runs each norm
 as some eight eager kernels a pass over fp32 copies. Attention runs the query and key norms, the query scale and the
-rotary embedding in one Triton kernel each, and a LoRA layer adds its low-rank product to the base output in one addmm.
+rotary embedding in one Triton kernel each, a LoRA layer adds its low-rank product to the base output in one addmm, and
+a labelled training forward scores the head through Liger's fused linear cross-entropy, with no logits plane.
 ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
 
 import torch
 import torch.nn.functional as F
 from liger_kernel.ops.rms_norm import LigerRMSNormFunction
+from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
 from peft.tuners.lora import layer as lora_layer
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 
@@ -25,6 +27,7 @@ UPSTREAM_CENTERED_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenter
 UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 UPSTREAM_LORA_LINEAR_FORWARD = lora_layer.Linear.forward
 UPSTREAM_ATTENTION_FORWARD = modeling_muse_glimmer.MuseGlimmerTextAttention.forward
+UPSTREAM_CAUSAL_LM_FORWARD = modeling_muse_glimmer.MuseGlimmerForConditionalGeneration.forward
 
 
 def _liger_rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
@@ -112,6 +115,95 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     return out.view(result.shape)
 
 
+def _takes_fused_head_loss(head: torch.nn.Module) -> bool:
+    """A plain bias-free ``nn.Linear`` on CUDA: not a PEFT tuner, a quantized module or a TP shard."""
+    return (
+        type(head) is torch.nn.Linear
+        and head.bias is None
+        and type(head.weight) is torch.nn.Parameter
+        and head.weight.is_cuda
+    )
+
+
+def _causal_lm_forward(
+    self,
+    input_ids=None,
+    pixel_values=None,
+    image_grid_thw=None,
+    pixel_values_videos=None,
+    video_grid_thw=None,
+    attention_mask=None,
+    position_ids=None,
+    cache=None,
+    inputs_embeds=None,
+    labels=None,
+    use_cache=None,
+    logits_to_keep=0,
+    mm_encoder_outputs=None,
+    **kwargs,
+):
+    """Upstream's loss and token accuracy without the ``[tokens, vocab]`` logits: Liger's kernel takes row chunks of the
+    final hidden states, projects each with ``lm_head``, softcaps it in fp32 and writes the gradients in the forward,
+    the output multiplier folded onto the hidden states. A forward without labels or gradients, with a cache, kept
+    logits, or a head that is not a plain bias-free CUDA ``nn.Linear`` (a PEFT tuner, a TP shard) runs upstream's."""
+    if (
+        labels is None
+        or not torch.is_grad_enabled()
+        or use_cache
+        or cache is not None
+        or not (isinstance(logits_to_keep, int) and logits_to_keep == 0)
+        or not _takes_fused_head_loss(self.lm_head)
+    ):
+        return UPSTREAM_CAUSAL_LM_FORWARD(
+            self, input_ids, pixel_values, image_grid_thw, pixel_values_videos, video_grid_thw, attention_mask,
+            position_ids, cache, inputs_embeds, labels, use_cache, logits_to_keep, mm_encoder_outputs, **kwargs,
+        )  # fmt: skip
+    outputs = self.model(
+        input_ids=input_ids,
+        pixel_values=pixel_values,
+        image_grid_thw=image_grid_thw,
+        pixel_values_videos=pixel_values_videos,
+        video_grid_thw=video_grid_thw,
+        attention_mask=attention_mask,
+        position_ids=position_ids,
+        cache=cache,
+        inputs_embeds=inputs_embeds,
+        use_cache=use_cache,
+        mm_encoder_outputs=mm_encoder_outputs,
+        **kwargs,
+    )
+    hidden = outputs.last_hidden_state
+    text = self.config.text_config
+    targets = F.pad(labels, (0, 1), value=-100)[..., 1:].reshape(-1).to(hidden.device)
+    result = liger_fused_linear_cross_entropy(
+        (hidden * text.output_multiplier).reshape(-1, hidden.shape[-1]),
+        self.lm_head.weight,
+        targets,
+        ignore_index=-100,
+        reduction="sum",
+        softcap=text.final_logit_softcapping,
+        accum_dtype=torch.float32,
+        return_token_accuracy=True,
+    )
+    # As upstream's loss: a sum over the batch's tokens when the trainer counts them, else a mean over this one.
+    num_items = kwargs.get("num_items_in_batch")
+    if num_items is None:
+        num_items = (targets != -100).sum()
+    elif torch.is_tensor(num_items):
+        num_items = num_items.to(hidden.device)
+    out = modeling_muse_glimmer.MuseGlimmerCausalLMOutputWithPast(
+        loss=result.loss / num_items,
+        logits=None,
+        cache=outputs.cache,
+        hidden_states=outputs.hidden_states,
+        attentions=outputs.attentions,
+        image_outputs=outputs.image_outputs,
+        video_outputs=outputs.video_outputs,
+    )
+    out["token_accuracy"] = result.token_accuracy
+    return out
+
+
 def muse_glimmer_kernels_enabled() -> bool:
     return env_flag("HALO_MUSE_GLIMMER_KERNELS", True)
 
@@ -194,6 +286,28 @@ def apply_muse_glimmer_patches() -> None:
             UPSTREAM_ATTENTION_FORWARD,
             _attention_forward,
             ("self", "hidden_states", "position_embeddings", "attention_mask", "cache", "kwargs"),
+        ),
+        (
+            modeling_muse_glimmer.MuseGlimmerForConditionalGeneration,
+            UPSTREAM_CAUSAL_LM_FORWARD,
+            _causal_lm_forward,
+            (
+                "self",
+                "input_ids",
+                "pixel_values",
+                "image_grid_thw",
+                "pixel_values_videos",
+                "video_grid_thw",
+                "attention_mask",
+                "position_ids",
+                "cache",
+                "inputs_embeds",
+                "labels",
+                "use_cache",
+                "logits_to_keep",
+                "mm_encoder_outputs",
+                "kwargs",
+            ),
         ),
     ):
         if owner.forward is forward:
