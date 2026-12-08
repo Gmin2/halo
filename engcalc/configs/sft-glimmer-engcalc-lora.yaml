@@ -1,7 +1,6 @@
 # Muse Glimmer 30B LoRA SFT on engcalc rejection-sampled traces, one B200/B300.
 # From reference/halo examples/sft/muse_glimmer/muse-glimmer-30b-ultrachat-lora.yaml; only the data and length change.
-# Rows come from `python -m engcalc.sft` (messages + reasoning_effort). The dataset id is a placeholder: push the
-# rows as a private hub dataset with a train split first (needs the user's go).
+# Rows come from `python -m engcalc.sft` (messages + reasoning_effort): sft-v1 is Gmin2/engcalc-sft, data/train.jsonl.
 # Launch in the halo image: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this>
 
 model_name_or_path: meta-models/Muse-Glimmer-30B
@@ -9,7 +8,7 @@ model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 use_liger_kernel: false
 
 dataset:
-- HF_USER/engcalc-sft@train
+- Gmin2/engcalc-sft@train
 conversation_field: messages
 reasoning_effort_field: reasoning_effort
 test_size: 0.02
@@ -39,6 +38,10 @@ train_on_completions_only: true
 output_dir: checkpoints/sft-glimmer-engcalc-lora
 eval_strategy: steps
 eval_steps: 100
+# halo saves only on the save schedule, so the last step needs one too (transformers saves at max_steps under
+# steps)
+save_strategy: steps
+save_steps: 50
 save_total_limit: 2
 save_only_model: true
 logging_steps: 1

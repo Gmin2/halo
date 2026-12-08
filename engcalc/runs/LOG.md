@@ -33,3 +33,26 @@ rescored with the current grader (d1ba13d), from the recorded replies.
 | 2026-12-07 | 94ff462 | full-medium-s0 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 0 | 0.976 | 0.968 | 3763 | 3348 | 0.003 | 0 | 12.4 | 1.58 | 0.0016 |
 | 2026-12-07 | 94ff462 | full-medium-s1 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 1 | 0.976 | 0.970 | 3825 | 3413 | 0.004 | 0 | 14.8 | 1.88 | 0.0019 |
 | 2026-12-07 | 94ff462 | full-medium-s2 | eval v2 (1000) | B200 | meta-models/Muse-Glimmer-30B | medium | 2 | 0.979 | 0.975 | 3829 | 3414 | 0.002 | 0 | 12.3 | 1.57 | 0.0016 |
+
+## rs-v1 (2026-12-07/08, AWS g6e.12xlarge spot, 4x L40S, 2 vllm servers TP2, run by halo-main, AWS credits)
+- run_stages at 5e8173f on the 4188 v2 train items, 2 shards (lines k::2); every item solved
+- solved per stage (shard0 / shard1): low 1884 / 1891, medium 195 of 210 / 179 of 203, high-s0 10 of 15 / 24 of 24,
+  high-s1 3 of 5 / -, hint 2 of 2 / -; general 400 low + 400 medium per shard; about 4h wall
+- sft-v1: 4974 rows from 4974/4988 items, sha256 91c152e3; engcalc rows all labelled low, sampled at low 3775,
+  medium 374, high 27; general 495 low + 303 medium
+- dropped: 2 hint replies (both leaned on the hint), 10 correct high replies over 16000 tokens, 2 gsm8k items with no
+  right reply; 0 eval or real questions in the rows
+
+## sft-v1 (2026-12-08, Modal B300, ~$10.3 with two smoke runs and two CPU merges)
+- LoRA r64/a128 on sft-v1 (4974 rows, sha256 91c152e3), 1 epoch = 153 steps of 32 rows, lr 1e-4 cosine, max_length 17408
+- 3174 s training, ~21 s/step, 10.05M trained tokens; train loss 0.122, eval loss 0.113 at step 100 and 0.108 at the end
+- adapter engcalc-runs:/sft-v1/train/checkpoint-153, merged (streaming, CPU) to engcalc-runs:/sft-v1/merged for vLLM
+
+## sft-v1 on the hub (2026-12-08)
+
+- user go, typed here: private hf upload, trained eval on aws, sft-v2 only if needed, wc check, submission prep.
+- model Gmin2/engcalc-glimmer-30b-sft-v1, private, 60.4 GB, 33 files: merged weights at the root, lora
+  checkpoint-153 under adapter/ with its train config. pushed from the engcalc-runs volume by
+  `modal_sft.py --tag sft-v1 --hf-repo ...` (cpu only).
+- dataset Gmin2/engcalc-sft, private, data/train.jsonl = sft-v1 (4974 rows, sha256 91c152e3). the recipe reads it.
+- trained eval handed to halo-main for the aws box: low s0-s2 then high s0, 110 min budget per run.

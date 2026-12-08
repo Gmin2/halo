@@ -15,8 +15,8 @@ HINT = (
     "\n\nFor checking: a reviewer's calculation gives {answer}. Work the problem out yourself from the data above "
     "and show the full working; do not refer to this note in your answer."
 )
-LEAK = re.compile(r"reviewer|the (?:given|stated|provided|expected) (?:answer|value|result)|as (?:given|stated) in|"
-                  r"note says|hint", re.I)
+LEAK = re.compile(r"reviewer|the (?:given|stated|provided|expected|target) (?:answer|value|result)|"
+                  r"as (?:given|stated) in|note says|hint|work(?:ing)? backwards?|(?:expected|given) answer", re.I)
 
 
 def solved_ids(items, run_dirs):
@@ -52,48 +52,58 @@ def leans_on_hint(reply):
     return bool(LEAK.search(reply or ""))
 
 
+def gold_too_early(it, reasoning, head=0.2):
+    """A hinted trace that writes a gold number (as the hint printed it) in its first fifth reached for the answer
+    before working it out."""
+    text = reasoning or ""
+    lead = text[: max(200, int(len(text) * head))]
+    nums = [p["answer"] for p in it.get("parts", [])] if "parts" in it else [it["answer"]]
+    return any(f"{v:.4g}" in lead for v in nums if not isinstance(v, str))
+
+
 STAGES = ("low", "medium", "high", "hint", "general")
+# easy and medium items finish at low in about 1-1.5k tokens and expert at high in about 15k; a capped reply counts
+# as unsolved and moves on to the next stage
+MAX_TOKENS = {"low": 8192, "medium": 16384, "high": 32768}
 
 
 def run_stages(items_path, root, run, stages=STAGES, log=print, general_path=None):
-    """Staged rejection sampling into run dirs under root, resumable.
+    """Staged rejection sampling into run dirs under root, resumable. An item leaves at its first checked pass.
 
-    low: 4 seeds on every item. medium: 2 seeds on hard and expert items. high: 2 seeds on items no sample has
-    solved. hint: one medium-effort gold-hint retry on items still unsolved. run(items_path, effort, seed, out,
-    extra_args) runs one engcalc.evaluate pass and returns its seconds.
+    low: one seed on every item. medium: one seed on items low missed. high: one seed on what is left, then a second
+    seed on what that missed. hint: one medium-effort gold-hint retry on items still unsolved. general: the general
+    prompts once at low and once at medium. run(items_path, effort, seed, out, extra_args) runs one
+    engcalc.evaluate pass and returns its seconds.
     """
     items = [json.loads(line) for line in open(items_path)]
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     done_dirs = lambda: sorted(p for p in root.glob("rs-*") if (p / "preds.jsonl").exists())  # noqa: E731
+    cap = lambda effort: ["--max-tokens", str(MAX_TOKENS[effort])]  # noqa: E731
     timings = {}
     for stage in stages:
         if stage == "general":
-            # general prompts once at low and once at medium; the row builder picks per item
+            # the row builder picks per item: chat alternates low / medium, checkable ones keep the right reply
             if general_path:
                 for effort in ("low", "medium"):
-                    timings[f"general-{effort}"] = run(general_path, effort, 0, root / f"general-{effort}-s0", [])
+                    timings[f"general-{effort}"] = run(general_path, effort, 0, root / f"general-{effort}-s0",
+                                                       cap(effort))
             continue
         if stage == "low":
-            for seed in range(4):
-                timings[f"low-s{seed}"] = run(items_path, "low", seed, root / f"rs-low-s{seed}", [])
-        elif stage == "medium":
-            for seed in range(2):
-                timings[f"medium-s{seed}"] = run(items_path, "medium", seed, root / f"rs-medium-s{seed}",
-                                                 ["--difficulties", "hard", "expert"])
-        else:
+            timings["low-s0"] = run(items_path, "low", 0, root / "rs-low-s0", cap("low"))
+            continue
+        effort, seeds = {"medium": ("medium", 1), "high": ("high", 2), "hint": ("medium", 1)}[stage]
+        for seed in range(seeds):
             left = unsolved(items, done_dirs())
-            timings[f"{stage}-todo"] = len(left)
-            log(f"{stage}: {len(left)} items unsolved so far")
+            timings[f"{stage}-s{seed}-todo"] = len(left)
+            log(f"{stage} s{seed}: {len(left)} items unsolved so far")
             if not left:
-                continue
-            path = root / f"todo-{stage}.jsonl"
+                break
+            path = root / f"todo-{stage}-s{seed}.jsonl"
             with open(path, "w") as fh:
                 for it in left:
                     fh.write(json.dumps(hint_item(it) if stage == "hint" else it) + "\n")
-            effort, seeds = ("high", range(2)) if stage == "high" else ("medium", range(1))
-            for seed in seeds:
-                timings[f"{stage}-s{seed}"] = run(str(path), effort, seed, root / f"rs-{stage}-s{seed}", [])
+            timings[f"{stage}-s{seed}"] = run(str(path), effort, seed, root / f"rs-{stage}-s{seed}", cap(effort))
     timings["items"] = len(items)
     timings["solved"] = len(items) - len(unsolved(items, done_dirs()))
     return timings

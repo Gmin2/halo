@@ -62,6 +62,9 @@ PLANS = {
              "source": ["--items", "/opt/engcalc/data/real.jsonl"]},
     "full": {"limit": None, "levels": ["low", "medium", "high"], "seeds": [0, 1, 2], "budget_min": 40,
              "timeout_min": 200},
+    # a trained checkpoint: the submitted low-effort eval over 3 seeds, then one high run (~1h, ~$8)
+    "trained": {"limit": None, "runs": [("low", 0), ("low", 1), ("low", 2), ("high", 0)], "budget_min": 40,
+                "timeout_min": 100},
 }
 
 
@@ -81,11 +84,13 @@ def wait_healthy(proc, timeout_s):
 
 
 @app.function(gpu="B200", timeout=3 * 3600, volumes={"/weights": weights, "/runs": runs})
-def evaluate(plan: str, tag: str, concurrency: int = 128):
+def evaluate(plan: str, tag: str, concurrency: int = 128, model_path: str = ""):
     spec = PLANS[plan]
     t0 = time.time()
+    # a merged checkpoint on the runs volume, served under the base name so the run configs read alike
+    source = [model_path, "--served-model-name", MODEL] if model_path else [MODEL, "--revision", REVISION]
     serve = [
-        "vllm", "serve", MODEL, "--revision", REVISION,
+        "vllm", "serve", *source,
         "--max-model-len", str(MAX_TOKENS + 1024), "--gpu-memory-utilization", "0.92", "--enable-prefix-caching",
         "--chat-template", "/opt/template.jinja", "--reasoning-parser", "muse_glimmer",
         "--enable-auto-tool-choice", "--tool-call-parser", "muse_glimmer", "--max-num-seqs", str(concurrency),
@@ -97,21 +102,21 @@ def evaluate(plan: str, tag: str, concurrency: int = 128):
     try:
         timings["startup_s"] = round(wait_healthy(proc, 40 * 60), 1)
         weights.commit()
-        for seed in spec["seeds"]:
-            for level in spec["levels"]:
-                out = f"/runs/{tag}/{plan}-{level}-s{seed}"
-                cmd = [
-                    sys.executable, "-m", "engcalc.evaluate", "--server", "http://127.0.0.1:8000",
-                    *spec.get("source", ["--items", "/opt/engcalc/data/eval.jsonl"]), "--effort", level, "--seed", str(seed),
-                    "--max-tokens", str(MAX_TOKENS), "--concurrency", str(concurrency),
-                    "--time-budget", str(spec["budget_min"]), "--grace", "3", "--out", out,
-                ]
-                if spec["limit"]:
-                    cmd += ["--limit", str(spec["limit"])]
-                t1 = time.time()
-                subprocess.run(cmd, cwd="/opt/engcalc", check=True)
-                timings[f"{level}-s{seed}"] = round(time.time() - t1, 1)
-                runs.commit()
+        cells = spec.get("runs") or [(level, seed) for seed in spec["seeds"] for level in spec["levels"]]
+        for level, seed in cells:
+            out = f"/runs/{tag}/{plan}-{level}-s{seed}"
+            cmd = [
+                sys.executable, "-m", "engcalc.evaluate", "--server", "http://127.0.0.1:8000",
+                *spec.get("source", ["--items", "/opt/engcalc/data/eval.jsonl"]), "--effort", level, "--seed", str(seed),
+                "--max-tokens", str(MAX_TOKENS), "--concurrency", str(concurrency),
+                "--time-budget", str(spec["budget_min"]), "--grace", "3", "--out", out,
+            ]
+            if spec["limit"]:
+                cmd += ["--limit", str(spec["limit"])]
+            t1 = time.time()
+            subprocess.run(cmd, cwd="/opt/engcalc", check=True)
+            timings[f"{level}-s{seed}"] = round(time.time() - t1, 1)
+            runs.commit()
     finally:
         proc.terminate()
         try:
@@ -192,17 +197,18 @@ def probe():
 
 
 @app.local_entrypoint()
-def main(plan: str = "smoke", tag: str = "", concurrency: int = 128):
+def main(plan: str = "smoke", tag: str = "", concurrency: int = 128, model_path: str = ""):
     if plan == "probe":
         print(json.dumps(probe.remote(), indent=2))
         return
     if plan == "rs":
-        # hard stop ~$30 at B200 rates; stages resume from the run dirs, so a cut run can be continued
-        res = sample.with_options(timeout=int(4.5 * 3600)).remote(tag or "rs-v1", 256)
+        # hard stop ~$19 at B200 rates (base-v2 billed $7.6/h); stages resume from the run dirs, so a cut run can be
+        # continued
+        res = sample.with_options(timeout=int(2.5 * 3600)).remote(tag or "rs-v1", 256)
         print(json.dumps(res, indent=2))
         return
     tag = tag or time.strftime("%Y%m%d-%H%M")
-    res = evaluate.with_options(timeout=PLANS[plan]["timeout_min"] * 60).remote(plan, tag, concurrency)
+    res = evaluate.with_options(timeout=PLANS[plan]["timeout_min"] * 60).remote(plan, tag, concurrency, model_path)
     out = REPO / "tmp" / "claude" / "ft-modal" / f"{tag}-{plan}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(res, indent=2))

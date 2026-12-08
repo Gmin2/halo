@@ -3,3 +3,4 @@ runs/*
 !runs/*-report.md
 data/train.jsonl
 data/general.jsonl
+data/sft-*.jsonl

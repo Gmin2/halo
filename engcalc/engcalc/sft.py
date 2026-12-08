@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .check import boxed_all
 from .check import score as grade
-from .rs import leans_on_hint
+from .rs import gold_too_early, leans_on_hint
 
 
 def load_runs(run_dirs):
@@ -27,6 +27,8 @@ def load_runs(run_dirs):
         d = Path(d)
         cfg = json.loads((d / "config.json").read_text())
         rows = [json.loads(line) for line in open(d / "preds.jsonl")]
+        # gold-hint retries live in rs-hint-* run dirs
+        cfg["hinted"] = d.name.startswith("rs-hint")
         out.append((cfg, [r for r in rows if "error" not in r]))
     return out
 
@@ -47,17 +49,23 @@ def candidates(items, runs, max_completion_tokens=None):
                     continue
             elif not boxed_all(text) or grade(it, text) != 1.0:
                 continue
-            # a gold-hint retry is trained against the plain prompt, so its reply must not lean on the hint
-            if leans_on_hint(text) or leans_on_hint(r.get("reasoning")):
+            # a gold-hint retry is trained against the plain prompt, so its reply must not lean on the hint (only
+            # there: a chat reply about "type hints" is fine)
+            if cfg.get("hinted") and (leans_on_hint(text) or leans_on_hint(r.get("reasoning"))
+                                      or gold_too_early(it, r.get("reasoning"))):
                 continue
             if max_completion_tokens and (r.get("completion_tokens") or 0) > max_completion_tokens:
                 continue
-            got[r["id"]].append(dict(r, effort=cfg.get("effort"), model=cfg.get("model"), seed=cfg.get("seed")))
+            got[r["id"]].append(dict(r, effort=cfg.get("effort"), model=cfg.get("model"), seed=cfg.get("seed"),
+                                     hinted=cfg.get("hinted", False)))
     return got
 
 
 def pick(cands, how, k):
-    """shortest: the k shortest correct replies (by completion tokens, then reasoning length); all: every one."""
+    """shortest: the k shortest correct replies (by completion tokens, then reasoning length); all: every one.
+    A reply sampled without the hint always beats a hinted one."""
+    plain = [r for r in cands if not r.get("hinted")]
+    cands = plain or cands
     if how == "all":
         return cands
     key = lambda r: (r.get("completion_tokens") or 10**9, len(r.get("reasoning") or ""))  # noqa: E731
@@ -65,6 +73,10 @@ def pick(cands, how, k):
 
 
 def to_row(item, r, label_effort=None):
+    # the prompt is always the item's own, never the hinted one the reply was sampled with
+    source = item.get("data_source", "engcalc generator (public formulas), question and gold answer")
+    if r.get("hinted"):
+        source = "hint: medium-effort retry with the gold answer shown, trained on the plain prompt; " + source
     assistant = {"role": "assistant", "content": r["completion"]}
     if r.get("reasoning"):
         assistant = {"role": "assistant", "reasoning_content": r["reasoning"], "content": r["completion"]}
@@ -74,12 +86,13 @@ def to_row(item, r, label_effort=None):
         "id": item["id"],
         "task": item["task"],
         "difficulty": item["difficulty"],
-        "data_source": item.get("data_source", "engcalc generator (public formulas), question and gold answer"),
+        "data_source": source,
         "sampled_by": f"{r['model']} effort={r['effort']} seed={r['seed']}, kept when graded correct",
     }
 
 
-def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_completion_tokens=None):
+def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_completion_tokens=None,
+          max_hint_frac=0.1):
     banned = set(exclude)
     clash = [it["id"] for it in items if it["question"] in banned]
     if clash:
@@ -96,6 +109,12 @@ def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_c
             rows += [to_row(it, r) for r in pick(same or cands, "shortest", 1)]
         else:
             rows += [to_row(it, r, label_effort) for r in pick(cands, how, k)]
+    # hinted rows stay a small slice, so the writeup can compare with and without them
+    hinted = [r for r in rows if r["data_source"].startswith("hint")]
+    room = int(max_hint_frac * (len(rows) - len(hinted)) / (1 - max_hint_frac)) if max_hint_frac < 1 else len(hinted)
+    if len(hinted) > room:
+        keep = {r["id"] for r in sorted(hinted, key=lambda r: r["id"])[:room]}
+        rows = [r for r in rows if not r["data_source"].startswith("hint") or r["id"] in keep]
     return rows
 
 
@@ -109,17 +128,21 @@ def main():
     ap.add_argument("--label-effort", choices=["low", "medium", "high"],
                     help="write every row under this level instead of the level it was sampled at")
     ap.add_argument("--max-completion-tokens", type=int, help="drop longer replies (they would pass max_length)")
+    ap.add_argument("--max-hint-frac", type=float, default=0.1,
+                    help="most of the rows that may come from gold-hint retries; 0 builds the set without them")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
     items = [json.loads(line) for line in open(args.items)]
     exclude = [json.loads(line)["question"] for p in args.exclude for line in open(p)]
-    rows = build(items, load_runs(args.runs), args.pick, args.k, exclude, args.label_effort, args.max_completion_tokens)
+    rows = build(items, load_runs(args.runs), args.pick, args.k, exclude, args.label_effort, args.max_completion_tokens,
+                 args.max_hint_frac)
     with open(args.out, "w") as fh:
         for r in rows:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")
     kept = Counter((r["task"], r["difficulty"]) for r in rows)
     total = Counter((it["task"], it["difficulty"]) for it in items)
+    print(f"{sum(r['data_source'].startswith('hint') for r in rows)} rows from gold-hint retries", file=sys.stderr)
     print(f"{len(rows)} rows from {len({r['id'] for r in rows})}/{len(items)} items", file=sys.stderr)
     for key in sorted(total):
         print(f"  {key[0]:18s} {key[1]:7s} {kept[key]:5d} rows / {total[key]} items", file=sys.stderr)

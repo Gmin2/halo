@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from engcalc import make_split  # noqa: E402
-from engcalc.rs import HINT, run_stages  # noqa: E402
+from engcalc.rs import HINT, gold_too_early, leans_on_hint, run_stages  # noqa: E402
 from engcalc.sft import build, load_runs  # noqa: E402
 
 ITEMS = make_split("dryrun", {"easy": 1, "medium": 1, "hard": 1, "expert": 2},
@@ -98,15 +98,23 @@ def test_staged_sampling_then_sft_rows(tmp_path):
     t = run_stages(items_path, tmp_path / "rs", run, log=lambda *_: None, general_path=general_path)
     n_expert = sum(it["difficulty"] == "expert" for it in ITEMS)
     n_hard = sum(it["difficulty"] == "hard" for it in ITEMS)
-    assert t["high-todo"] == n_expert  # low and medium solved everything but expert
-    assert t["hint-todo"] == sum(it["difficulty"] == "expert" and it["idx"] % 2 == 1 for it in ITEMS)
+    assert t["medium-s0-todo"] == n_hard + n_expert  # low solved easy and medium
+    assert t["high-s0-todo"] == n_expert  # medium solved hard
+    odd = sum(it["difficulty"] == "expert" and it["idx"] % 2 == 1 for it in ITEMS)
+    assert t["high-s1-todo"] == odd  # each item leaves at its first pass
+    assert t["hint-s0-todo"] == odd
     assert t["solved"] == len(ITEMS)
-    # medium only ran on hard and expert items
     med = [json.loads(x) for x in open(tmp_path / "rs" / "rs-medium-s0" / "preds.jsonl")]
     assert len(med) == n_hard + n_expert
+    assert len(open(tmp_path / "rs" / "rs-high-s1" / "preds.jsonl").readlines()) == odd
 
     runs = load_runs(sorted((tmp_path / "rs").glob("rs-*")) + sorted((tmp_path / "rs").glob("general-*")))
-    rows = build(ITEMS + GENERAL, runs, label_effort="low")
+    rows = build(ITEMS + GENERAL, runs, label_effort="low", max_hint_frac=1)
+    hinted = {r["id"] for r in rows if r["data_source"].startswith("hint")}
+    assert hinted == {it["id"] for it in ITEMS if it["difficulty"] == "expert" and it["idx"] % 2 == 1} - {LEAKY}
+    assert not any(r["data_source"].startswith("hint") for r in build(ITEMS + GENERAL, runs, max_hint_frac=0))
+    capped = build(ITEMS + GENERAL, runs, max_hint_frac=0.1)
+    assert sum(r["data_source"].startswith("hint") for r in capped) <= 0.1 * len(capped)
     ids = {r["id"] for r in rows}
     assert LEAKY not in ids  # its only correct reply leaned on the hint
     general = {r["id"]: r for r in rows if r["task"] == "general"}
@@ -123,3 +131,12 @@ def test_staged_sampling_then_sft_rows(tmp_path):
     easy = next(r for r in rows if "/easy/" in r["id"])
     assert easy["messages"][1]["reasoning_content"].count("work") == 5
     srv.shutdown()
+
+
+def test_hint_leak_checks():
+    it = {"answer": 123.456, "unit": "kN"}
+    assert gold_too_early(it, "so the answer should be about 123.5 kN, let me check. " + "load " * 400)
+    assert not gold_too_early(it, "load " * 400 + " giving 123.5 kN")
+    assert leans_on_hint("working backwards from the target value")
+    assert leans_on_hint("The expected answer matches.")
+    assert not leans_on_hint("the design load is 12 kN")
