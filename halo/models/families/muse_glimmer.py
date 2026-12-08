@@ -21,6 +21,9 @@ from halo.models.upstream.upstream_guard import verify_upstream_parameters
 # Liger's norm costs some 200 us a forward and backward at any size on a B300, torch's grows with the input: Liger is
 # the faster from about a 4k row of the hidden norms or the query norm.
 LIGER_NORM_MIN_ELEMENTS = 1 << 24
+# Rows of hidden states one fused head-loss chunk projects: Liger sizes chunks by vocab / hidden (31 here), which cuts a
+# 1k-token row into 64-row GEMMs that run far below peak; a 2048-row chunk's bf16 logits are some 0.8 GB.
+HEAD_LOSS_CHUNK_ROWS = 2048
 
 # The forwards transformers ships, before apply_muse_glimmer_patches replaces them.
 UPSTREAM_CENTERED_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
@@ -175,15 +178,20 @@ def _causal_lm_forward(
     hidden = outputs.last_hidden_state
     text = self.config.text_config
     targets = F.pad(labels, (0, 1), value=-100)[..., 1:].reshape(-1).to(hidden.device)
+    weight = self.lm_head.weight
+    chunks = -(-targets.numel() // HEAD_LOSS_CHUNK_ROWS)
     result = liger_fused_linear_cross_entropy(
         (hidden * text.output_multiplier).reshape(-1, hidden.shape[-1]),
-        self.lm_head.weight,
+        weight,
         targets,
         ignore_index=-100,
         reduction="sum",
         softcap=text.final_logit_softcapping,
-        accum_dtype=torch.float32,
+        # One chunk's head gradient is a single GEMM, accumulated in fp32 inside it; across chunks an fp32 buffer
+        # keeps the sum at that precision.
+        accum_dtype=torch.float32 if chunks > 1 else None,
         return_token_accuracy=True,
+        chunk_mem_const=max(1, -(-weight.shape[0] // (weight.shape[1] * chunks))),
     )
     # As upstream's loss: a sum over the batch's tokens when the trainer counts them, else a mean over this one.
     num_items = kwargs.get("num_items_in_batch")

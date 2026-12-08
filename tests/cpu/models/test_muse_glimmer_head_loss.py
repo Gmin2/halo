@@ -23,10 +23,10 @@ _TAKES_FUSED_HEAD_LOSS = muse_glimmer._takes_fused_head_loss
 
 
 def _torch_fused_linear_cross_entropy(
-    input, weight, target, *, ignore_index, reduction, softcap, accum_dtype, return_token_accuracy
+    input, weight, target, *, ignore_index, reduction, softcap, accum_dtype, return_token_accuracy, chunk_mem_const
 ):
-    """Liger's ``liger_fused_linear_cross_entropy`` contract in plain torch."""
-    assert accum_dtype is torch.float32 and return_token_accuracy and reduction == "sum"
+    """Liger's ``liger_fused_linear_cross_entropy`` contract in plain torch; the tiny test has one chunk."""
+    assert accum_dtype is None and chunk_mem_const >= 1 and return_token_accuracy and reduction == "sum"
     logits = F.linear(input, weight).float()
     logits = softcap * torch.tanh(logits / softcap)
     mask = target != ignore_index
