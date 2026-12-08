@@ -765,6 +765,22 @@ def test_the_callback_prices_the_backward_phase_at_its_own_pre_optimizer_mark(tm
     assert callback.plan.every_n_layers == CHECKPOINTING_OFF
 
 
+def test_unpacked_rows_plan_only_from_a_step_at_the_full_row_shape(tmp_path):
+    """Rows bounded at max_length take a plan when the measured step held them at that length; a step of shorter rows
+    could be outgrown by a later one, so every layer stays checkpointed."""
+    unpacked = dataclasses.replace(_CLEAN, packed_rows=False, full_shape_tokens=2 * SEQ)
+    assert refusal_reasons(unpacked) == []
+    assert refusal_reasons(dataclasses.replace(unpacked, full_shape_tokens=None)) != []
+    plans = {}
+    for name, seq in (("full", SEQ), ("short", SEQ // 2)):
+        tracker = _LiveBytes()
+        callback = GradientCheckpointingPlanCallback(unpacked, total_device_bytes=2**40, reader=_reader(tracker))
+        trace, flags = _drive(callback, "dense", tracker, str(tmp_path / name), 3, batch=2, seq=seq)
+        plans[name] = (callback.plan.every_n_layers, sum(flags))
+    assert plans["full"] == (CHECKPOINTING_OFF, 0)
+    assert plans["short"] == (1, LAYERS)
+
+
 def test_cuda_non_torch_bytes_are_the_device_bytes_the_allocator_does_not_reserve():
     gib = 2**30
     with (
@@ -867,10 +883,10 @@ def test_the_script_hands_the_plan_the_rows_its_caller_names():
         assert configure_balancing_and_build_callbacks(
             args, "config", "model", context, packed_rows=True, multimodal_rows=True
         ) == ["plan"]
-        assert build.call_args.kwargs == {"packed_rows": True, "multimodal_rows": True}
+        assert build.call_args.kwargs == {"packed_rows": True, "multimodal_rows": True, "full_shape_tokens": None}
         # A script that names no rows (every trainer but SFT) hands the plan unpacked text rows, which it refuses.
         configure_balancing_and_build_callbacks(args, "config", "model", context)
-        assert build.call_args.kwargs == {"packed_rows": False, "multimodal_rows": False}
+        assert build.call_args.kwargs == {"packed_rows": False, "multimodal_rows": False, "full_shape_tokens": None}
         args.gradient_checkpointing_plan = "off"
         assert configure_balancing_and_build_callbacks(args, "config", "model", context) == []
         assert build.call_count == 2
@@ -904,21 +920,14 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
     captured = {}
 
     def build_callbacks(*_args, **kwargs):
-        captured.update(packed_rows=kwargs["packed_rows"], multimodal_rows=kwargs["multimodal_rows"])
+        captured.update(
+            packed_rows=kwargs["packed_rows"],
+            multimodal_rows=kwargs["multimodal_rows"],
+            full_shape_tokens=kwargs["full_shape_tokens"],
+        )
         raise _Stop
 
-    no_op = {
-        name: mock.DEFAULT
-        for name in (
-            "reject_multi_document_rows",
-            "reject_unsupported_vlm_sft_options",
-            "install_resolved_tokenizer",
-            "apply_text_path_padding_side",
-            "apply_vision_options",
-            "log_model_info",
-            "log_script_dataset_examples",
-        )
-    }
+    no_op = dict.fromkeys(("reject_multi_document_rows", "reject_unsupported_vlm_sft_options", "install_resolved_tokenizer", "apply_text_path_padding_side", "apply_vision_options", "log_model_info", "log_script_dataset_examples"), mock.DEFAULT)
     data = (dataset["train"], dataset["test"], None, mock.Mock())
     with (
         mock.patch.multiple(module, **no_op),
@@ -952,17 +961,19 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
     ("yaml_body", "preprocessed_packed", "vlm", "packed_rows"),
     [
         ("packing: true\n", None, False, True),
-        ("", None, False, False),
+        ("per_device_train_batch_size: 2\n", None, False, False),
         # The collator builds what the corpus was baked as, whatever ``packing`` says.
         ("", True, False, True),
-        ("packing: true\n", False, False, False),
+        ("packing: true\nper_device_train_batch_size: 2\n", False, False, False),
         ("packing: true\n", None, True, True),
     ],
     ids=["raw_packed", "raw_unpacked", "preprocessed_packed", "preprocessed_unpacked", "vlm"],
 )
 def test_sft_hands_the_plan_the_rows_its_collator_builds(tmp_path, yaml_body, preprocessed_packed, vlm, packed_rows):
     captured = _sft_main_rows(tmp_path, yaml_body, preprocessed_packed=preprocessed_packed, vlm=vlm)
-    assert captured == {"packed_rows": packed_rows, "multimodal_rows": vlm}
+    # Unpacked rows are bounded at max_length, so a full micro-batch holds batch x max_length tokens.
+    full_shape_tokens = None if packed_rows else 2 * SEQ
+    assert captured == {"packed_rows": packed_rows, "multimodal_rows": vlm, "full_shape_tokens": full_shape_tokens}
 
 
 if __name__ == "__main__":

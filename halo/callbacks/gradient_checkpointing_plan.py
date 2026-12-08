@@ -29,6 +29,7 @@ from halo.models.gradient_checkpointing_plan import (
     apply_checkpointing_policy,
     candidate_policies,
     fingerprint_mismatches,
+    measured_short_of_full_shape,
     plan_budget_bytes,
     plan_layers,
     recompute_floor_index,
@@ -95,6 +96,7 @@ class StepMemoryProbe:
         self._backward_peak: int | None = None
         self._recompute: list[int] = []
         self._layer_input = 0
+        self._layer_input_tokens: int | None = None
         self._in_backward_recompute = False
         self._checkpoint_funcs = {layer: layer._gradient_checkpointing_func for layer in plan_layers(model)}
         for layer, checkpoint in self._checkpoint_funcs.items():
@@ -124,6 +126,7 @@ class StepMemoryProbe:
             layer_input_bytes=self._layer_input,
             reserved_peak=self._reader.reserved_peak(),
             non_torch_bytes=self._reader.non_torch(),
+            layer_input_tokens=self._layer_input_tokens or 0,
         )
 
     def _measuring(self, checkpoint: Callable) -> Callable:
@@ -140,6 +143,8 @@ class StepMemoryProbe:
             self._in_backward_recompute = False
             if args and isinstance(args[0], torch.Tensor):
                 self._layer_input = args[0].untyped_storage().nbytes()
+                tokens = args[0].numel() // max(args[0].shape[-1], 1)
+                self._layer_input_tokens = min(tokens, self._layer_input_tokens or tokens)
             return function(*args, **kwargs)
         if not self._in_backward_recompute:
             self._head_phase_peak = max(self._head_phase_peak, self._reader.peak())
@@ -151,11 +156,11 @@ class StepMemoryProbe:
 
 
 def step_memory_across_ranks(local: StepMemory) -> StepMemory:
-    """COLLECTIVE, one all-reduce: the input takes the world MIN and the rest the MAX, since the prediction shrinks
+    """COLLECTIVE, one all-reduce: the input and its token count take the world MIN and the rest the MAX, since the prediction shrinks
     with the input and grows with the peaks and recompute bytes, and the budget shrinks with non-torch bytes and the
     reserved ratio. The ratio is each rank's own; the world's reserved peak is the world peak at the largest."""
     ratio = -(-local.reserved_peak * RESERVED_RATIO_SCALE // max(local.peak, 1))
-    peak, head, backward, recompute, neg_input, world_ratio, non_torch = rank_max(
+    peak, head, backward, recompute, neg_input, world_ratio, non_torch, neg_tokens = rank_max(
         [
             local.peak,
             local.head_phase_peak,
@@ -164,10 +169,11 @@ def step_memory_across_ranks(local: StepMemory) -> StepMemory:
             -local.layer_input_bytes,
             ratio,
             local.non_torch_bytes,
+            -local.layer_input_tokens,
         ]
     )
     reserved = -(-peak * world_ratio // RESERVED_RATIO_SCALE)
-    return StepMemory(peak, head, backward, recompute, -neg_input, reserved, non_torch)
+    return StepMemory(peak, head, backward, recompute, -neg_input, reserved, non_torch, -neg_tokens)
 
 
 def agree_plan(plan: GradientCheckpointingPlan) -> None:
@@ -234,8 +240,10 @@ def build_plan_context(
     *,
     packed_rows: bool,
     multimodal_rows: bool,
+    full_shape_tokens: int | None = None,
 ) -> PlanContext:
-    """The refusal facts of this run, ``packed_rows`` and ``multimodal_rows`` as its collator builds them."""
+    """The refusal facts of this run, ``packed_rows``, ``multimodal_rows`` and ``full_shape_tokens`` as its collator
+    builds them."""
     gc_kwargs = training_config.gradient_checkpointing_kwargs or {}
     return PlanContext(
         num_layers=len(plan_layers(model)),
@@ -248,6 +256,7 @@ def build_plan_context(
         auto_find_batch_size=bool(training_config.auto_find_batch_size),
         packed_rows=packed_rows,
         multimodal_rows=multimodal_rows,
+        full_shape_tokens=full_shape_tokens,
         ep_group_size=parallelism_config.ep_group_size,
         looped_layers=is_looped(model.config),
     )
@@ -323,11 +332,20 @@ class GradientCheckpointingPlanCallback(TrainerCallback):
         world = step_memory_across_ranks(reading)
         budget = plan_budget_bytes(world, self.total_device_bytes, self.context.ep_group_size)
         every_n, predicted = resolve_policy(world, self.context.num_layers, budget, self.floor_index)
+        short = measured_short_of_full_shape(self.context, world)
+        if short:
+            every_n, predicted = 1, world.peak
         self.plan = GradientCheckpointingPlan(every_n_layers=every_n, fingerprint=self.context.fingerprint)
         agree_plan(self.plan)
         apply_checkpointing_policy(model, every_n)
         save_gradient_checkpointing_plan(args.output_dir, self.plan)
-        if is_global_main_process():
+        if short and is_global_main_process():
+            logger.warning(
+                f"Checkpointing plan at step {state.global_step}: the measured step's shortest micro-batch held "
+                f"{world.layer_input_tokens} tokens of the {self.context.full_shape_tokens} a full-length one holds, "
+                "so a longer one could outgrow any lighter policy: every layer stays checkpointed."
+            )
+        elif is_global_main_process():
             gib = 2**30
             floor = (
                 f", floored at every_n_layers={candidate_policies(self.context.num_layers)[self.floor_index]}"
@@ -354,6 +372,7 @@ def build_gradient_checkpointing_plan_callback(
     *,
     packed_rows: bool,
     multimodal_rows: bool,
+    full_shape_tokens: int | None = None,
 ) -> GradientCheckpointingPlanCallback:
     """COLLECTIVE: the callback, floored by the record in ``output_dir`` and budgeted on the world's smallest device.
     Raises ``ValueError`` with every reason the run cannot take a plan, and on every rank when fingerprints differ."""
@@ -366,6 +385,7 @@ def build_gradient_checkpointing_plan_callback(
         trainer_cls,
         packed_rows=packed_rows,
         multimodal_rows=multimodal_rows,
+        full_shape_tokens=full_shape_tokens,
     )
     reject_unplannable_run(context)
     # The world MIN: one GPU model can report different totals (ECC mode, driver reservations).

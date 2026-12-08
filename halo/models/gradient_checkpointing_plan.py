@@ -36,6 +36,8 @@ class StepMemory:
     layer_input_bytes: int
     reserved_peak: int
     non_torch_bytes: int
+    # The fewest tokens a checkpointed layer saw in one forward of the step: whether it ran at the full row shape.
+    layer_input_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,9 @@ class PlanContext:
     multimodal_rows: bool
     ep_group_size: int
     looped_layers: bool
+    # Tokens a micro-batch of unpacked rows holds at ``per_device_train_batch_size`` x ``max_length``, when the caller
+    # bounds its rows so; the plan then trusts only a step measured at that shape.
+    full_shape_tokens: int | None = None
     fingerprint: dict[str, Any] = field(default_factory=dict)
 
 
@@ -93,10 +98,11 @@ def refusal_reasons(ctx: PlanContext) -> list[str]:
         reasons.append(
             "auto_find_batch_size answers an OOM by halving the batch mid-run, under a plan measured for the full one"
         )
-    if not ctx.packed_rows:
+    if not ctx.packed_rows and ctx.full_shape_tokens is None:
         reasons.append(
-            "the collator does not pack the rows, so micro-batches vary in token count and the measured step need "
-            "not be the largest (SFT packs them under packing: true or from a corpus pre-processed packed)"
+            "the collator does not pack the rows and nothing bounds them at max_length, so micro-batches vary in "
+            "token count and the measured step need not be the largest (SFT packs them under packing: true or from a "
+            "corpus pre-processed packed, and plans unpacked rows from a step at the full max_length shape)"
         )
     if ctx.multimodal_rows:
         reasons.append("multimodal rows: vision activations do not scale with the measured text shape")
@@ -115,6 +121,13 @@ def reject_unplannable_run(ctx: PlanContext) -> None:
             f"gradient_checkpointing_plan: auto is refused for this run: {'; '.join(reasons)}. {PLAN_OFF_REMEDY}, "
             "or change what a reason names."
         )
+
+
+def measured_short_of_full_shape(ctx: PlanContext, step: StepMemory) -> bool:
+    """Unpacked rows measured below ``full_shape_tokens``: a later, longer micro-batch could outgrow the prediction."""
+    return (
+        not ctx.packed_rows and ctx.full_shape_tokens is not None and step.layer_input_tokens < ctx.full_shape_tokens
+    )
 
 
 def checkpointed_layer_count(num_layers: int, every_n_layers: int) -> int:

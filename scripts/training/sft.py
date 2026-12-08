@@ -171,6 +171,16 @@ def _verify_metadata(metadata, args, sft_config, model_config, processing_class,
     )
 
 
+def _full_shape_tokens(sft_config, metadata, parallelism_config) -> int | None:
+    """Tokens a micro-batch of unpacked rows holds when every row fills ``max_length``, the largest it can hold: the
+    checkpointing plan trusts a step measured at that shape. None for packed or padding-free rows and under CP."""
+    if _packs_rows(sft_config, metadata) or sft_config.padding_free or parallelism_config.is_cp_mode:
+        return None
+    if not sft_config.max_length:
+        return None
+    return sft_config.per_device_train_batch_size * sft_config.max_length
+
+
 def _packs_rows(sft_config, metadata) -> bool:
     """A pre-processed corpus as it was baked, since offline-packed rows still need the packing collator's per-document
     position_ids; a raw one as ``packing`` says."""
@@ -511,6 +521,7 @@ def main():
         generate_callback=generate_callback,
         packed_rows=_packs_rows(sft_config, metadata),
         multimodal_rows=is_vlm,
+        full_shape_tokens=_full_shape_tokens(sft_config, metadata, parallelism_config),
     )
     if token_run:
         callbacks.append(TokenMixCheckpointCallback(token_mix.fingerprint()))
