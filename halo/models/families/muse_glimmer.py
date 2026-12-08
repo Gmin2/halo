@@ -2,7 +2,8 @@
 normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, one cast back. Upstream runs each norm
 as some eight eager kernels a pass over fp32 copies. Attention runs the query and key norms, the query scale and the
 rotary embedding in one Triton kernel each, a LoRA layer adds its low-rank product to the base output in one addmm, and
-a labelled training forward scores the head through Liger's fused linear cross-entropy, with no logits plane.
+a labelled training forward scores the head through Liger's fused linear cross-entropy, with no logits plane. The MLP
+combines its gate and up projections in Halo's fused SiLU-GLU kernel.
 ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
 
 import torch
@@ -13,6 +14,7 @@ from peft.tuners.lora import layer as lora_layer
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.env import env_flag
+from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
 from halo.kernels.qk_norm_rope import qk_norm_rope, supports_qk_norm_rope
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup
@@ -31,6 +33,7 @@ UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 UPSTREAM_LORA_LINEAR_FORWARD = lora_layer.Linear.forward
 UPSTREAM_ATTENTION_FORWARD = modeling_muse_glimmer.MuseGlimmerTextAttention.forward
 UPSTREAM_CAUSAL_LM_FORWARD = modeling_muse_glimmer.MuseGlimmerForConditionalGeneration.forward
+UPSTREAM_MLP_FORWARD = modeling_muse_glimmer.MuseGlimmerTextMLP.forward
 
 
 def _liger_rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
@@ -116,6 +119,22 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
         alpha=self.scaling[name],
     )
     return out.view(result.shape)
+
+
+def _glu_combine(mlp: torch.nn.Module) -> GluCombine | None:
+    """The fused combine for the MLP's activation, resolved once a module: the check runs the activation on a probe."""
+    if "_halo_glu_combine" not in mlp.__dict__:
+        mlp.__dict__["_halo_glu_combine"] = resolve_fused_glu_mul(mlp.act_fn)
+    return mlp.__dict__["_halo_glu_combine"]
+
+
+def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
+    """``down(act(gate(x)) * up(x))`` with the combine in one kernel each way, which saves only the two projections;
+    off CUDA, or for an activation the kernel does not compute exactly, upstream's."""
+    combine = _glu_combine(self)
+    if combine is None or not x.is_cuda:
+        return UPSTREAM_MLP_FORWARD(self, x)
+    return self.down_proj(combine(self.gate_proj(x), self.up_proj(x)))
 
 
 def _takes_fused_head_loss(head: torch.nn.Module) -> bool:
@@ -264,12 +283,30 @@ def warm_muse_glimmer_qk_kernel(model: torch.nn.Module) -> None:
             qk_norm_rope(x.requires_grad_(), table, table, 1e-6, 2.0).sum().backward()
 
 
+def warm_muse_glimmer_mlp_kernel(model: torch.nn.Module) -> None:
+    """Compile the fused GLU combine, forward and backward, at the MLP's width in the weights' dtype; the kernel keys
+    on the width alone. A no-op off CUDA, with the knob off, or for another family or activation."""
+    param = next(model.parameters(), None)
+    if not muse_glimmer_kernels_enabled() or param is None or param.device.type != "cuda":
+        return
+    mlp = next((m for m in model.modules() if isinstance(m, modeling_muse_glimmer.MuseGlimmerTextMLP)), None)
+    combine = _glu_combine(mlp) if mlp is not None else None
+    if combine is None:
+        return
+    gate, up = (
+        torch.zeros(8, mlp.intermediate_size, dtype=param.dtype, device=param.device, requires_grad=True)
+        for _ in range(2)
+    )
+    combine(gate, up).sum().backward()
+
+
 def apply_muse_glimmer_patches() -> None:
     """Idempotent; inert under ``HALO_MUSE_GLIMMER_KERNELS=0``."""
     if not muse_glimmer_kernels_enabled():
         return
     register_kernel_warmup(warm_muse_glimmer_norms)
     register_kernel_warmup(warm_muse_glimmer_qk_kernel)
+    register_kernel_warmup(warm_muse_glimmer_mlp_kernel)
     # peft's class, so every adapter in the process; one model is loaded a run, and this one is Glimmer.
     if lora_layer.Linear.forward is not _lora_linear_forward:
         verify_upstream_parameters(
@@ -295,6 +332,7 @@ def apply_muse_glimmer_patches() -> None:
             _attention_forward,
             ("self", "hidden_states", "position_embeddings", "attention_mask", "cache", "kwargs"),
         ),
+        (modeling_muse_glimmer.MuseGlimmerTextMLP, UPSTREAM_MLP_FORWARD, _mlp_forward, ("self", "x")),
         (
             modeling_muse_glimmer.MuseGlimmerForConditionalGeneration,
             UPSTREAM_CAUSAL_LM_FORWARD,
