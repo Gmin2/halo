@@ -16,6 +16,7 @@ from tests.common.models import (
     TINY_MUSE_GLIMMER_VISION_CONFIG,
     TINY_MUSE_GLIMMER_WRAPPER_CONFIG,
 )
+from tests.common.numerics import max_abs_rel_err
 
 _CAUSAL_LM = modeling_muse_glimmer.MuseGlimmerForConditionalGeneration
 _TAKES_FUSED_HEAD_LOSS = muse_glimmer._takes_fused_head_loss
@@ -90,8 +91,9 @@ def test_fused_loss_matches_upstream(num_items):
     assert out.logits is None
     torch.testing.assert_close(out.loss, expected.loss, rtol=1e-5, atol=1e-6)
     assert grads.keys() == expected_grads.keys()
-    for name, grad in grads.items():
-        torch.testing.assert_close(grad, expected_grads[name], rtol=1e-4, atol=1e-6, msg=name)
+    # fp32 throughout; the multiplier folds onto the hidden states, so the products round in another order.
+    errors = {name: max_abs_rel_err(grad, expected_grads[name]) for name, grad in grads.items()}
+    assert max(errors.values()) < 1e-5, errors
     targets = F.pad(labels, (0, 1), value=-100)[:, 1:]
     mask = targets != -100
     accuracy = ((expected.logits.argmax(-1) == targets) & mask).sum() / mask.sum()
