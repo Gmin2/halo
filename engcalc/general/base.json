@@ -1,0 +1,47 @@
+{
+ "effort": "low",
+ "seed": 0,
+ "temperature": 0.6,
+ "top_p": 0.95,
+ "max_tokens": 32768,
+ "cmd": "/scratch/general/general.py --out /out/base.json",
+ "sets": {
+  "gsm8k": {
+   "n": 250,
+   "acc": 0.984,
+   "failed": 0,
+   "completion_tokens_mean": 227.22,
+   "wall_s": 61
+  },
+  "mmlu_pro": {
+   "n": 300,
+   "acc": 0.81,
+   "failed": 0,
+   "completion_tokens_mean": 345.2,
+   "wall_s": 153,
+   "by_category": {
+    "biology": 0.909,
+    "business": 0.682,
+    "chemistry": 0.909,
+    "computer science": 0.909,
+    "economics": 0.955,
+    "engineering": 0.818,
+    "health": 0.571,
+    "history": 0.81,
+    "law": 0.524,
+    "math": 0.952,
+    "other": 0.81,
+    "philosophy": 0.667,
+    "physics": 0.905,
+    "psychology": 0.905
+   }
+  },
+  "ifeval": {
+   "n": 200,
+   "acc": 0.86,
+   "failed": 0,
+   "completion_tokens_mean": 476.08,
+   "wall_s": 92
+  }
+ }
+}

@@ -22,6 +22,8 @@ Hard+expert by packet, base low / sft-v2 low / base high: diaphragm 0.86 / 0.98 
 footing 0.82 / 0.74 / 1.00.
 
 General skills, low effort, seed 0, base / sft-v2: GSM8K (first 250) 0.984 / 0.968, MMLU-Pro (300, stratified)
-0.810 / 0.793, IFEval (first 200, strict prompt level) 0.860 / 0.920. BFCL was not run.
+0.810 / 0.793, IFEval (first 200, strict prompt level) 0.860 / 0.920. one standard error is about 1.1 points
+on GSM8K and 2.3 on MMLU-Pro at these sizes, so the dips are small and not clearly real. BFCL was not run. scripts
+and results: `engcalc/general/`.
 
 General-skill check script: run on the box against the vLLM endpoint, per-set preds kept with the run logs.
