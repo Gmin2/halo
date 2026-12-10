@@ -91,12 +91,28 @@ the pick up a size. sources per clause:
 | pump_packet | 10% ageing allowance added to the pipe friction head loss (not to the roughness or fittings) | common design practice for old steel pipe |
 | pump_packet | motor at least 1.15 x shaft power, IEC standard ratings | IEC 60072-1 preferred output ratings; common service-factor practice |
 
+structural packets (v2, `engcalc/loads.py` and `engcalc/members.py`): the same packet shape, with the design basis
+quoting the clause each step needs and calling out the edition traps (ASCE 7-22 pf has no Is, Kd moved out of qz).
+scope follows the NCEES PE Civil: Structural exam spec (loads, then component design); every rule is from the public
+standards text or published worked examples, cited in the tests. the eval split is `data/eval_struct.jsonl` (700
+items, 25 per task and level).
+
+| task | deliverables | basis |
+|---|---|---|
+| wind_mwfrs_packet | Kz, qh, windward and leeward wall pressure, net along-wind force and base moment | ASCE 7-22 26.10, 27.3 |
+| seismic_elf_packet | Ta, period used, Cs with its bounds, base shear, k, roof force | ASCE 7-22 12.8.1-12.8.3 |
+| snow_packet | pf, balanced depth, drift height and width, surcharge, lower roof joist moment | ASCE 7-22 7.3, 7.7, Eq 7.6-1 |
+| diaphragm_packet | roof line load, diaphragm unit shear and chord force, panel pick, wall shear, hold-down | flexible diaphragm, ASD 0.6W / 0.7E, SDPWS-style capacity table |
+| rc_beam_packet | Mu, As required, bars picked, phi Mn, eps_t | ACI 318-19 22.2, 9.6.1, 21.2 |
+| footing_packet | plan size B, qu, required d by punching and one-way shear, phi Vc, clay settlement | ACI 318-19 22.5, 22.6; 2:1 spread, Cc log formula |
+| steel_column_packet | reduced live load, Pu, KL/r, lightest W section or phi Pn | ASCE 7-22 4.7, AISC 360-22 E3 |
+
 every table in a packet is our own illustrative table, not a copy of a code table: cable ampacities and resistances,
 derating factors, IDF curves (generated per item from a fitted curve), live loads by use, glycol properties and pipe
 inside diameters are plausible values in the right range, written for these problems. the steel section properties
 are close to published W-shape values (public AISC/CISC shape data) but only the four numbers per section that the
-problem uses.
- no PLE task was opened or used as a model for them.
+problem uses. no PLE (google physical engineering) item, file, wording or rubric was used; for v2 only its task
+titles were read, to check the scope.
 
 each task has easy / medium / hard. an item is a pure function of `(split, task, difficulty, idx)`, so the
 eval is a fixed seed namespace (`eval`), training uses `train`, and fresh items come from any new namespace.
