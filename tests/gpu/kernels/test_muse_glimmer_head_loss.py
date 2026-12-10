@@ -24,9 +24,10 @@ _CAUSAL_LM = modeling_muse_glimmer.MuseGlimmerForConditionalGeneration
 
 
 def _set_upstream(upstream: bool) -> None:
-    _CAUSAL_LM.forward = muse_glimmer.UPSTREAM_CAUSAL_LM_FORWARD
-    if not upstream:
-        apply_muse_glimmer_patches()
+    """The other patches on both sides, so the head path is the only difference."""
+    apply_muse_glimmer_patches()
+    if upstream:
+        _CAUSAL_LM.forward = muse_glimmer.UPSTREAM_CAUSAL_LM_FORWARD
 
 
 def _model(frozen_head: bool) -> _CAUSAL_LM:
