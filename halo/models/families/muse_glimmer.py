@@ -3,8 +3,8 @@ normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, 
 as some eight eager kernels a pass over fp32 copies. Attention runs the query and key norms, the query scale and the
 rotary embedding in one Triton kernel each, a LoRA layer adds its low-rank product to the base output in one addmm, and
 a labelled training forward scores the head through Liger's fused linear cross-entropy, with no logits plane. The MLP
-combines its gate and up projections in Halo's fused SiLU-GLU kernel.
-``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
+combines its gate and up projections in Halo's fused SiLU-GLU kernel. A LoRA layer's frozen bf16 base runs in e4m3
+(``HALO_MUSE_GLIMMER_FP8_BASE``). ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
 
 import torch
 import torch.nn.functional as F
@@ -15,6 +15,12 @@ from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.env import env_flag
 from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
+from halo.kernels.lowp.frozen_fp8_linear import (
+    apply_fp8_weight,
+    supports_fp8_shape,
+    supports_fp8_weight,
+    warm_fp8_kernels,
+)
 from halo.kernels.qk_norm_rope import qk_norm_rope, supports_qk_norm_rope
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup
@@ -108,6 +114,8 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     # A sharded (DTensor) or quantized input or up projection keeps peft's path.
     if type(weight) is not torch.nn.Parameter or type(x) is not torch.Tensor:
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
+    if fp8_base_enabled() and supports_fp8_weight(self.base_layer):
+        apply_fp8_weight(self.base_layer)
     result = self.base_layer(x)
     hidden = lora_A(self.lora_dropout[name](self._cast_input_dtype(x, lora_A.weight.dtype)))
     if not result.dtype == hidden.dtype == weight.dtype:
@@ -235,6 +243,10 @@ def muse_glimmer_kernels_enabled() -> bool:
     return env_flag("HALO_MUSE_GLIMMER_KERNELS", True)
 
 
+def fp8_base_enabled() -> bool:
+    return muse_glimmer_kernels_enabled() and env_flag("HALO_MUSE_GLIMMER_FP8_BASE", True)
+
+
 def _norm_layouts(model: torch.nn.Module) -> set[tuple[int, bool, float]]:
     """(width, weighted, offset) of every norm ``model`` runs; a weightless norm's width is its input's, the text
     config's head and hidden sizes."""
@@ -300,6 +312,24 @@ def warm_muse_glimmer_mlp_kernel(model: torch.nn.Module) -> None:
     combine(gate, up).sum().backward()
 
 
+def warm_muse_glimmer_fp8_base(model: torch.nn.Module) -> None:
+    """Compile the fp8 base's cast and dequantize for the text layer's projections, which an adapter may wrap; the
+    model loads before its adapters, so the shapes come from the config. A no-op off CUDA, on a GPU with no fp8 tensor
+    cores, with the knob off, or for another family."""
+    param = next(model.parameters(), None)
+    if not fp8_base_enabled() or param is None or param.device.type != "cuda":
+        return
+    if torch.cuda.get_device_capability(param.device) < (8, 9):
+        return
+    if not any(isinstance(m, modeling_muse_glimmer.MuseGlimmerTextAttention) for m in model.modules()):
+        return
+    text = model.config.get_text_config()
+    hidden, heads = text.hidden_size, text.num_attention_heads * text.head_dim
+    kv, inter = text.num_key_value_heads * text.head_dim, text.intermediate_size
+    shapes = {(heads, hidden), (kv, hidden), (hidden, heads), (inter, hidden), (hidden, inter)}
+    warm_fp8_kernels({s for s in shapes if supports_fp8_shape(*s)}, param.device)
+
+
 def apply_muse_glimmer_patches() -> None:
     """Idempotent; inert under ``HALO_MUSE_GLIMMER_KERNELS=0``."""
     if not muse_glimmer_kernels_enabled():
@@ -307,6 +337,7 @@ def apply_muse_glimmer_patches() -> None:
     register_kernel_warmup(warm_muse_glimmer_norms)
     register_kernel_warmup(warm_muse_glimmer_qk_kernel)
     register_kernel_warmup(warm_muse_glimmer_mlp_kernel)
+    register_kernel_warmup(warm_muse_glimmer_fp8_base)
     # peft's class, so every adapter in the process; one model is loaded a run, and this one is Glimmer.
     if lora_layer.Linear.forward is not _lora_linear_forward:
         verify_upstream_parameters(

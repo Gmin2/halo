@@ -604,6 +604,7 @@ MANIFEST: dict[str, TestSpec] = {
     "kernels/test_muse_glimmer_lora.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "muse"), timeout=600),
     "kernels/test_muse_glimmer_head_loss.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "muse"), timeout=600),
     "kernels/test_muse_glimmer_mlp.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "muse"), timeout=600),
+    "kernels/test_frozen_fp8_linear.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "lora"), timeout=600),
     "kernels/test_moe_permute.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "moe"), timeout=600),
     "kernels/test_hyper_connection_kernels.py": TestSpec(
         nproc=1, markers=("gpu", "core", "1gpu", "moe", "deepseek_v4", "glm5"), timeout=900
