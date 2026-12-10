@@ -93,6 +93,8 @@ the default.
     the LoRA update, the MLP combine and the fused head loss of Muse Glimmer.
   - `HALO_MUSE_GLIMMER_FP8_BASE=0`: the fp8 frozen base under a Muse Glimmer
     LoRA, which goes back to bf16.
+  - `HALO_MUSE_GLIMMER_FP8_BACKWARD=0`: the fp8 input gradient of that base,
+    which goes back to bf16 and halves the base weights' memory.
   - `HALO_FLEX_SLIDING=0` on every rank: FlexAttention on SDPA runs of
     sliding-window models such as Gemma 4 and Step-3.7. A `full_determinism`
     run of such a model on more than one GPU needs it too.

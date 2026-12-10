@@ -1,7 +1,9 @@
 #!/usr/bin/env python
-"""The frozen fp8 linear on CUDA at Muse Glimmer's widths: the forward stays within e4m3 rounding of bf16's at short,
-odd and long lengths, the input gradient is the bf16 GEMM on the dequantized weight, the weight takes half the memory,
-the forward runs faster than bf16's at 4k tokens, and the warm-up compiles every kernel a step runs."""
+"""The frozen fp8 linear on CUDA at Muse Glimmer's widths: the forward and the input gradient, in fp8 or as a bf16 GEMM
+on the dequantized weight, stay within e4m3 rounding of bf16's at short, odd and long lengths, the weights take half
+or all of bf16's memory, both fp8 GEMMs beat bf16's at 4k tokens, and the warm-up compiles every kernel a step runs."""
+
+import itertools
 
 import torch
 from torch import nn
@@ -39,37 +41,41 @@ def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
     return ((a.float() - b.float()).norm() / b.float().norm()).item()
 
 
-def test_matches_bf16_within_e4m3(name: str, rows: int) -> None:
+def test_matches_bf16_within_e4m3(name: str, rows: int, fp8_backward: bool) -> None:
     out_features, in_features = SHAPES[name]
     linear = _linear(out_features, in_features)
     assert supports_fp8_weight(linear)
     x = _input(rows, in_features).requires_grad_()
     expected = linear(x)
     grad = torch.randn_like(expected)
-    apply_fp8_weight(linear)
+    expected_dx = grad @ linear.weight
+    apply_fp8_weight(linear, fp8_backward)
     dense = (linear.weight.float() * linear.weight_scale.t()).to(torch.bfloat16)
     out = linear(x)
     out.backward(grad)
     fwd = _rel(out, expected)
-    bwd = _rel(x.grad, grad @ dense)
-    log(f"  {name} rows={rows}: fwd err {fwd:.2e} vs bf16, input grad err {bwd:.2e} vs the dequantized GEMM")
+    bwd = _rel(x.grad, expected_dx)
+    log(f"  {name} rows={rows} fp8_backward={fp8_backward}: fwd err {fwd:.2e}, input grad err {bwd:.2e} vs bf16")
     # Two e4m3 roundings (input and weight), each some 2-3% relative on a random row; per-row scales hold the sinks.
     assert fwd < 6e-2, fwd
-    assert bwd < 1e-2, bwd
+    assert bwd < 6e-2, bwd
+    if not fp8_backward:  # the bf16 GEMM on the dequantized weight, its only rounding the weight's
+        assert _rel(x.grad, grad @ dense) < 1e-2
     assert linear.weight.grad is None
 
 
-def test_half_the_weight_memory() -> None:
+def test_the_weight_memory(fp8_backward: bool) -> None:
     torch.cuda.synchronize()
     before = torch.cuda.memory_allocated()
     linear = _linear(*SHAPES["gate"])
     bf16 = torch.cuda.memory_allocated() - before
-    apply_fp8_weight(linear)
+    apply_fp8_weight(linear, fp8_backward)
     torch.cuda.synchronize()
     fp8 = torch.cuda.memory_allocated() - before
-    log(f"  gate weight {bf16 / 2**20:.0f} -> {fp8 / 2**20:.0f} MiB")
+    log(f"  gate weight, fp8_backward={fp8_backward}: {bf16 / 2**20:.0f} -> {fp8 / 2**20:.0f} MiB")
     assert linear.weight.dtype == E4M3
-    assert fp8 <= bf16 / 2 + 2**20, (bf16, fp8)
+    # The transpose is a second e4m3 copy: bf16's bytes in all.
+    assert fp8 <= (bf16 if fp8_backward else bf16 / 2) + 2**20, (bf16, fp8)
 
 
 def _forward_ms(linear: nn.Linear, x: torch.Tensor) -> float:
@@ -100,15 +106,45 @@ def _compiled() -> int:
     return sum(len(kernel.device_caches[device][0]) for kernel in (_cast_rows_kernel, _dequantize_kernel))
 
 
+def _backward_ms(linear: nn.Linear, x: torch.Tensor) -> float:
+    out = linear(x)
+    grad = torch.randn_like(out)
+
+    def step():
+        torch.autograd.grad(out, x, grad, retain_graph=True)
+
+    for _ in range(3):
+        step()
+    torch.cuda.synchronize()
+    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+    start.record()
+    for _ in range(20):
+        step()
+    end.record()
+    torch.cuda.synchronize()
+    return start.elapsed_time(end) / 20
+
+
+def test_fp8_input_gradient_faster_than_bf16_at_4k() -> None:
+    linear = _linear(*SHAPES["down"])
+    x = _input(4096, SHAPES["down"][1]).requires_grad_()
+    bf16 = _backward_ms(linear, x)
+    apply_fp8_weight(linear, fp8_backward=True)
+    fp8 = _backward_ms(linear, x)
+    log(f"  down input gradient at 4096 rows: bf16 {bf16:.3f} ms, fp8 with the cast {fp8:.3f} ms")
+    assert fp8 < 0.85 * bf16, (bf16, fp8)
+
+
 def test_the_warm_up_leaves_nothing_to_compile() -> None:
     for kernel in (_cast_rows_kernel, _dequantize_kernel):
         kernel.device_caches.clear()
     shapes = set(SHAPES.values())
-    warm_fp8_kernels(shapes, torch.device("cuda"))
+    for fp8_backward in (False, True):
+        warm_fp8_kernels(shapes, torch.device("cuda"), fp8_backward)
     warmed = _compiled()
-    for out_features, in_features in sorted(shapes):
+    for (out_features, in_features), fp8_backward in itertools.product(sorted(shapes), (False, True)):
         linear = _linear(out_features, in_features)
-        apply_fp8_weight(linear)
+        apply_fp8_weight(linear, fp8_backward)
         # A step's lengths, a one-row slice and a row view off the batch's start take the warmed binaries.
         batch = _input(1001, in_features)
         for x in (batch, batch[:, :1], batch[:, 3:], _input(4096, in_features)):
@@ -122,11 +158,13 @@ def run(ctx) -> dict:
     if torch.cuda.get_device_capability() < (8, 9):
         log("  no fp8 tensor cores on this GPU: nothing to check")
         return {"checks": checks}
-    for name in SHAPES:
-        for rows in ROWS:
-            record_check(checks, f"matches_bf16[{name},{rows}]", lambda: test_matches_bf16_within_e4m3(name, rows))
-    record_check(checks, "half_the_weight_memory", test_half_the_weight_memory)
+    for name, rows, back in itertools.product(SHAPES, ROWS, (False, True)):
+        record_check(checks, f"matches_bf16[{name},{rows},fp8_backward={back}]",
+                     lambda: test_matches_bf16_within_e4m3(name, rows, back))  # fmt: skip
+    for back in (False, True):
+        record_check(checks, f"weight_memory[fp8_backward={back}]", lambda: test_the_weight_memory(back))
     record_check(checks, "faster_than_bf16_at_4k", test_faster_than_bf16_at_4k)
+    record_check(checks, "fp8_input_gradient_faster_than_bf16_at_4k", test_fp8_input_gradient_faster_than_bf16_at_4k)
     record_check(checks, "warm_up_leaves_nothing_to_compile", test_the_warm_up_leaves_nothing_to_compile)
     return {"checks": checks}
 

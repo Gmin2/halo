@@ -38,6 +38,24 @@ def test_the_swap_keeps_the_weight_within_one_e4m3_rounding():
     assert restored[3].abs().max() > 50 * restored[4].abs().max()
 
 
+def test_the_transpose_keeps_its_own_column_scales():
+    linear = _linear()
+    bf16_t = linear.weight.detach().float().t().clone()
+    apply_fp8_weight(linear)
+    assert linear.weight_t.dtype == E4M3 and linear.weight_t.shape == (48, 64)
+    assert linear.weight_t_scale.shape == (1, 48)
+    assert not {"weight_t", "weight_t_scale"} & linear.state_dict().keys()
+    restored = linear.weight_t.float() * linear.weight_t_scale.t()
+    scale = bf16_t.abs().amax(dim=1, keepdim=True) / 448
+    assert ((restored - bf16_t).abs() <= bf16_t.abs() / 16 + scale * 2**-10).all()
+
+
+def test_without_an_fp8_backward_no_transpose_is_kept():
+    linear = _linear()
+    apply_fp8_weight(linear, fp8_backward=False)
+    assert linear.weight_t is None and linear.weight_t_scale is None
+
+
 def test_the_swap_is_idempotent():
     linear = _linear()
     apply_fp8_weight(linear)

@@ -112,7 +112,7 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     if type(weight) is not torch.nn.Parameter or type(x) is not torch.Tensor:
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
     if fp8_base_enabled() and supports_fp8_weight(self.base_layer):
-        apply_fp8_weight(self.base_layer)
+        apply_fp8_weight(self.base_layer, fp8_backward_enabled())
     result = self.base_layer(x)
     hidden = lora_A(self.lora_dropout[name](self._cast_input_dtype(x, lora_A.weight.dtype)))
     if not result.dtype == hidden.dtype == weight.dtype:
@@ -244,6 +244,10 @@ def fp8_base_enabled() -> bool:
     return muse_glimmer_kernels_enabled() and env_flag("HALO_MUSE_GLIMMER_FP8_BASE", True)
 
 
+def fp8_backward_enabled() -> bool:
+    return env_flag("HALO_MUSE_GLIMMER_FP8_BACKWARD", True)
+
+
 def _norm_layouts(model: torch.nn.Module) -> set[tuple[int, bool, float]]:
     """(width, weighted, offset) of every norm ``model`` runs; a weightless norm's width is its input's, the text
     config's head and hidden sizes."""
@@ -324,7 +328,7 @@ def warm_muse_glimmer_fp8_base(model: torch.nn.Module) -> None:
     hidden, heads = text.hidden_size, text.num_attention_heads * text.head_dim
     kv, inter = text.num_key_value_heads * text.head_dim, text.intermediate_size
     shapes = {(heads, hidden), (kv, hidden), (hidden, heads), (inter, hidden), (hidden, inter)}
-    warm_fp8_kernels({s for s in shapes if supports_fp8_shape(*s)}, param.device)
+    warm_fp8_kernels({s for s in shapes if supports_fp8_shape(*s)}, param.device, fp8_backward_enabled())
 
 
 def apply_muse_glimmer_patches() -> None:
