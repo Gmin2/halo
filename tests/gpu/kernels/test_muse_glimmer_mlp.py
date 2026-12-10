@@ -83,8 +83,9 @@ def test_fewer_kernels_and_less_memory() -> None:
     kernels, peak = _kernels_and_peak(mlp, x)
     log(f"  kernels {upstream_kernels} -> {kernels}, peak {upstream_peak / 2**20:.0f} -> {peak / 2**20:.0f} MiB")
     assert kernels < upstream_kernels, (upstream_kernels, kernels)
-    # Upstream also saves the activation's output, a [tokens, intermediate] bf16 plane the fused combine recomputes.
-    assert peak <= upstream_peak - 4096 * INTERMEDIATE * 2, (upstream_peak, peak)
+    # Upstream also saves the activation's output, a [tokens, intermediate] bf16 plane the fused combine recomputes;
+    # the caching allocator rounds the saving by up to a block (2 MiB).
+    assert peak <= upstream_peak - 4096 * INTERMEDIATE * 2 + 2 * 2**20, (upstream_peak, peak)
 
 
 def test_warm_up_runs_on_a_model() -> None:
