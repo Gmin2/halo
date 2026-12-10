@@ -1,6 +1,6 @@
 # sft-v2: the sft-v1 recipe on Gmin2/engcalc-sft-v2 (v1 items + the structural set, hard/expert packets on a high trace
-# of at most 12k tokens, all labelled low). One RTX PRO 6000 96 GB needs halo at 0bd9a052 or later (fused CE head);
-# stock halo runs out of memory at max_length 17408.
+# of at most 12k tokens, all labelled low). On stock halo run it on one B300 (peak about 112 GiB at 16k tokens).
+# Our run used one RTX PRO 6000 96 GB with the fused CE head of our opt-meta work (halo 7f3bb9e3), loss-neutral.
 # PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this>
 # two gpus: torchrun --nproc_per_node=2 ... --gradient_accumulation_steps=16 keeps 32 rows a step
 
@@ -49,7 +49,7 @@ save_only_model: false
 logging_steps: 1
 logging_first_step: true
 report_to: none
-dataloader_num_workers: 2
+dataloader_num_workers: 0  # halo #458: map workers forked after the model is on the gpu die
 seed: 42
 data_seed: 42
 

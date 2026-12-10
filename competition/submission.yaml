@@ -54,11 +54,11 @@ base_commit: "70cd62be9e925056afac9b8fa005bb72573079f8"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-lora.yaml"       # ONE command that reproduces your result
-  config: "engcalc/configs/sft-glimmer-engcalc-lora.yaml"        # path of the configuration it uses, if any
+  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"       # ONE command that reproduces your result
+  config: "engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "B300"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 53     # how long the command takes on that hardware
+  minutes: 170     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -102,14 +102,14 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/Gmin2/engcalc-glimmer-30b-sft-v1"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/Gmin2/engcalc-glimmer-30b-sft-v2"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: "engcalc/configs/sft-glimmer-engcalc-lora.yaml"            # path of the Halo config you trained with
-  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-lora.yaml"           # the training command you ran. Its seed goes in result.seed.
-  dataset: "https://huggingface.co/datasets/Gmin2/engcalc-sft"           # where your FULL training dataset is, on HuggingFace
+  recipe: "engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"            # path of the Halo config you trained with
+  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/Gmin2/engcalc-sft-v2"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "engcalc/engcalc"      # path of the code that generated it
   generated_with: ["vllm: meta-models/Muse-Glimmer-30B"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "cd engcalc && python -m engcalc.evaluate --server http://127.0.0.1:8000 --items data/eval.jsonl --effort low --seed ${SEED:-0} --max-tokens 32768 --concurrency 128 --time-budget 110 --grace 3 --out runs/eval-low-s${SEED:-0}"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "cd engcalc && python -m engcalc.evaluate --server ${VLLM_SERVER_URL:-http://127.0.0.1:8000} --items data/eval.jsonl --effort low --seed ${SEED:-0} --max-tokens 32768 --concurrency 128 --time-budget 110 --grace 3 --out runs/eval-low-s${SEED:-0}"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "engcalc/data/eval.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
