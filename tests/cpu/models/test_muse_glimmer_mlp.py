@@ -67,3 +67,7 @@ def test_the_opt_out_keeps_upstream(monkeypatch):
     monkeypatch.setenv("HALO_MUSE_GLIMMER_KERNELS", "0")
     apply_muse_glimmer_patches()
     assert _MLP.forward is muse_glimmer.UPSTREAM_MLP_FORWARD
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

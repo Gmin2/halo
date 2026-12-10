@@ -2,6 +2,8 @@
 """The Muse Glimmer patches' one-addmm LoRA forward matches peft's on CUDA at the release's projection shapes and rank,
 outputs and every gradient, at short and odd lengths, and keeps one [tokens, out] tensor fewer alive."""
 
+import os
+
 import torch
 from peft import LoraConfig, get_peft_model
 from peft.tuners.lora import layer as lora_layer
@@ -11,6 +13,8 @@ from tests.common.harness import gpu_test_main, record_check
 from tests.common.numerics import max_abs_rel_err
 from tests.common.rank_log import log
 
+# The addmm against peft's on one bf16 base; the fp8 base has its own test (test_frozen_fp8_linear.py).
+os.environ["HALO_MUSE_GLIMMER_FP8_BASE"] = "0"
 SHAPES = ((6656, 19968), (19968, 6656), (6656, 4096))
 ROWS = (1, 7, 1023, 4097)
 

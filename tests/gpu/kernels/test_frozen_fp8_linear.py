@@ -4,10 +4,16 @@ odd and long lengths, the input gradient is the bf16 GEMM on the dequantized wei
 the forward runs faster than bf16's at 4k tokens, and the warm-up compiles every kernel a step runs."""
 
 import torch
-import torch._dynamo
 from torch import nn
 
-from halo.kernels.lowp.frozen_fp8_linear import E4M3, apply_fp8_weight, supports_fp8_weight, warm_fp8_kernels
+from halo.kernels.lowp.frozen_fp8_linear import (
+    E4M3,
+    _cast_rows_kernel,
+    _dequantize_kernel,
+    apply_fp8_weight,
+    supports_fp8_weight,
+    warm_fp8_kernels,
+)
 from tests.common.harness import gpu_test_main, record_check
 from tests.common.rank_log import log
 
@@ -89,16 +95,25 @@ def test_faster_than_bf16_at_4k() -> None:
     assert fp8 < 0.85 * bf16, (bf16, fp8)
 
 
+def _compiled() -> int:
+    device = torch.cuda.current_device()
+    return sum(len(kernel.device_caches[device][0]) for kernel in (_cast_rows_kernel, _dequantize_kernel))
+
+
 def test_the_warm_up_leaves_nothing_to_compile() -> None:
-    torch._dynamo.reset()
+    for kernel in (_cast_rows_kernel, _dequantize_kernel):
+        kernel.device_caches.clear()
     shapes = set(SHAPES.values())
     warm_fp8_kernels(shapes, torch.device("cuda"))
-    with torch._dynamo.config.patch(error_on_recompile=True):
-        for out_features, in_features in sorted(shapes):
-            linear = _linear(out_features, in_features)
-            apply_fp8_weight(linear)
-            for rows in (3, 1000):
-                linear(_input(rows, in_features).requires_grad_()).sum().backward()
+    warmed = _compiled()
+    for out_features, in_features in sorted(shapes):
+        linear = _linear(out_features, in_features)
+        apply_fp8_weight(linear)
+        # A step's lengths, a one-row slice and a row view off the batch's start take the warmed binaries.
+        batch = _input(1001, in_features)
+        for x in (batch, batch[:, :1], batch[:, 3:], _input(4096, in_features)):
+            linear(x.detach().requires_grad_()).sum().backward()
+    assert _compiled() == warmed, (warmed, _compiled())
 
 
 @gpu_test_main(exact_world_size=1, prefix="frozen_fp8_linear", partial_state=False)

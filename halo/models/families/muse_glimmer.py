@@ -1,10 +1,7 @@
-"""Muse Glimmer's RMS norms in one kernel a pass at the release's precision: the input read in its own dtype and
-normalized in fp32, the centered norms' ``1 + w`` added and multiplied in fp32, one cast back. Upstream runs each norm
-as some eight eager kernels a pass over fp32 copies. Attention runs the query and key norms, the query scale and the
-rotary embedding in one Triton kernel each, a LoRA layer adds its low-rank product to the base output in one addmm, and
-a labelled training forward scores the head through Liger's fused linear cross-entropy, with no logits plane. The MLP
-combines its gate and up projections in Halo's fused SiLU-GLU kernel. A LoRA layer's frozen bf16 base runs in e4m3
-(``HALO_MUSE_GLIMMER_FP8_BASE``). ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards."""
+"""Muse Glimmer's kernels: the RMS norms one kernel a pass at the release's precision, the q/k norm, query scale and
+rotary in one Triton kernel, a LoRA layer's update in one addmm over a frozen base in e4m3, the MLP's gate and up in
+Halo's fused SiLU-GLU and a labelled training forward's head loss through Liger's fused linear cross-entropy.
+``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards; ``HALO_MUSE_GLIMMER_FP8_BASE=0`` keeps the base bf16."""
 
 import torch
 import torch.nn.functional as F
