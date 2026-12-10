@@ -1,4 +1,4 @@
-# sft-v2: the sft-v1 recipe on data/sft-v2.jsonl (v1 items + the structural set, hard/expert packets on a high trace
+# sft-v2: the sft-v1 recipe on Gmin2/engcalc-sft-v2 (v1 items + the structural set, hard/expert packets on a high trace
 # of at most 12k tokens, all labelled low). One RTX PRO 6000 96 GB needs halo at 0bd9a052 or later (fused CE head);
 # stock halo runs out of memory at max_length 17408.
 # PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this>
@@ -9,7 +9,7 @@ model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 use_liger_kernel: false
 
 dataset:
-- ./data/sft-v2.jsonl
+- Gmin2/engcalc-sft-v2@train
 conversation_field: messages
 reasoning_effort_field: reasoning_effort
 test_size: 0.02
