@@ -11,13 +11,14 @@ not as answer text.
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from .check import boxed_all
 from .check import score as grade
-from .rs import gold_too_early, leans_on_hint
+from .rs import CAREFUL, gold_too_early, leans_on_hint
 
 
 def load_runs(run_dirs):
@@ -92,7 +93,7 @@ def to_row(item, r, label_effort=None):
 
 
 def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_completion_tokens=None,
-          max_hint_frac=0.1):
+          max_hint_frac=0.1, careful=False, careful_max_tokens=None, drop_traces=()):
     banned = set(exclude)
     clash = [it["id"] for it in items if it["question"] in banned]
     if clash:
@@ -102,12 +103,22 @@ def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_c
     rows = []
     for item_id, cands in sorted(candidates(items, runs, max_completion_tokens).items()):
         it = by_id[item_id]
+        # a trace sampled on an older wording of the prompt that argues over what that wording meant
+        stale = [re.compile(rx, re.I) for task, rx in drop_traces if task == it["task"]]
+        cands = [r for r in cands if not any(rx.search(r.get("reasoning") or "") for rx in stale)]
+        if not cands:
+            continue
         if it["task"] == "general":
             # general rows keep the level they were sampled at; chat alternates low / medium by item
             want = "low" if it["idx"] % 2 == 0 else "medium"
             same = [r for r in cands if r["effort"] == want] if it["difficulty"] == "chat" else cands
             rows += [to_row(it, r) for r in pick(same or cands, "shortest", 1)]
         else:
+            if careful and it["difficulty"] in CAREFUL and "parts" in it:
+                # hard and expert packets learn from a high-effort trace when one was right
+                high = [r for r in cands if r["effort"] == "high"
+                        and (r.get("completion_tokens") or 0) <= (careful_max_tokens or 10**9)]
+                cands = high or cands
             rows += [to_row(it, r, label_effort) for r in pick(cands, how, k)]
     # hinted rows stay a small slice, so the writeup can compare with and without them
     hinted = [r for r in rows if r["data_source"].startswith("hint")]
@@ -130,13 +141,20 @@ def main():
     ap.add_argument("--max-completion-tokens", type=int, help="drop longer replies (they would pass max_length)")
     ap.add_argument("--max-hint-frac", type=float, default=0.1,
                     help="most of the rows that may come from gold-hint retries; 0 builds the set without them")
+    ap.add_argument("--careful", action="store_true",
+                    help="hard and expert packet items keep a correct high-effort reply over shorter low ones")
+    ap.add_argument("--careful-max-tokens", type=int,
+                    help="with --careful, a longer high reply loses to the shortest correct one (keeps low cheap)")
+    ap.add_argument("--drop-trace", nargs="*", default=[], metavar="TASK=REGEX",
+                    help="drop that task's replies whose reasoning matches (traces from a reworded prompt)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
     items = [json.loads(line) for line in open(args.items)]
     exclude = [json.loads(line)["question"] for p in args.exclude for line in open(p)]
     rows = build(items, load_runs(args.runs), args.pick, args.k, exclude, args.label_effort, args.max_completion_tokens,
-                 args.max_hint_frac)
+                 args.max_hint_frac, args.careful, args.careful_max_tokens,
+                 [x.split("=", 1) for x in args.drop_trace])
     with open(args.out, "w") as fh:
         for r in rows:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")

@@ -56,3 +56,29 @@ rescored with the current grader (d1ba13d), from the recorded replies.
   `modal_sft.py --tag sft-v1 --hf-repo ...` (cpu only).
 - dataset Gmin2/engcalc-sft, private, data/train.jsonl = sft-v1 (4974 rows, sha256 91c152e3). the recipe reads it.
 - trained eval handed to halo-main for the aws box: low s0-s2 then high s0, 110 min budget per run.
+
+## sft-v1 trained eval, low, 3 seeds (2026-12-08, AWS RTX PRO 6000, run by halo-main)
+- building hard+expert 0.895 / 0.895 / 0.915 (base low 0.867, bar = base high 0.970): misses the bar
+- all hard+expert 0.922 / 0.938 / 0.930, all 1000 0.959 / 0.965 / 0.963, completion tokens about the same as base low
+- misses are slips on expert packets (floor_beam expert 0.76-0.84, pump expert 0.84-0.88), truncation under 0.5%
+- cause: shortest-correct picking kept the base model's own low traces. rs-v2 adds a careful stage (high on every
+  hard/expert packet item) and sft --careful trains those items on the high trace, labelled low (2841e6c)
+- trained-high-s0: cut by the 110 min budget at 490 of 1000 items (1 RTX PRO, 128 seqs, about 1240 tok/s). all 490
+  answered are right (base high on the same ids 0.990); floor_beam expert 25/25 vs base high 22/25, at 14.5k vs 12.9k
+  tokens. not a full score; a rerun needs about 4 h on one RTX PRO or a second gpu
+
+## rs-v2 and sft-v2 data (2026-12-08/09, AWS, run by halo-main; boxes stopped at their guards, no training yet)
+- careful stage (high, seed 10): v1 building packets 1674/1791 right (32k cap); structural 3076 items at a 12k cap
+- structural low on shards 1-2 complete, shard 0 478/1241; medium/high partial, no hint stage
+- two wording bugs found from the base misses, prompts fixed, answers unchanged: steel column "unbraced over the full
+  height" read as the building height (now one storey, stated in the basis), footing "soil above it" read as the
+  full base depth (now from grade to the footing top). eval_struct.jsonl and train_struct regenerated (same ids and
+  answers, 175 eval and 1060 train prompts reworded). traces that argued over the old wording are dropped
+- sft-v2: 7713 rows, sha256 2a9f4fb74265, 3.3x the sft-v1 characters, 2026 hard/expert packet rows on a careful high
+  trace (at most 12k tokens), all engcalc rows labelled low. built with:
+  python -m engcalc.sft --items <train + general + train_struct> --runs runs/rs-v1/shard*/rs/{rs-*,general-*}
+    runs/rs2-opt/rs-v2-v1/shard*/rs-careful-s10 runs/rs2-opt/rs-v2-struct/shard*/rs-* runs/rs2-ev/rs-v2-struct/shard0/rs-*
+    --exclude data/eval.jsonl data/eval_struct.jsonl data/real.jsonl --pick shortest --k 1 --label-effort low
+    --max-completion-tokens 16000 --careful --careful-max-tokens 12000
+    --drop-trace 'steel_column_packet=total height|building height|full height'
+    'footing_packet=soil above (?:it|the footing)[^\n]{0,80}(?:\?|wait|probably|maybe)'

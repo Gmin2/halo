@@ -222,5 +222,243 @@
  "wall_heat/eval/medium/0": {
   "question_sha": "ed55c4b72f0da462",
   "answer": 369.3589175630311
+ },
+ "wind_mwfrs_packet/eval/easy/0": {
+  "question_sha": "60b1584835c3a7b0",
+  "answer": [
+   46.4,
+   33.91839999999999
+  ]
+ },
+ "wind_mwfrs_packet/eval/medium/0": {
+  "question_sha": "6ae511c238fe008c",
+  "answer": [
+   29.736960000000003,
+   21.737717760000002,
+   15.29223168
+  ]
+ },
+ "wind_mwfrs_packet/eval/hard/0": {
+  "question_sha": "5f3525c680d9d5d2",
+  "answer": [
+   31.923894240000006,
+   23.336366689440002,
+   11.083078220602502,
+   85.37916176184152
+  ]
+ },
+ "wind_mwfrs_packet/eval/expert/0": {
+  "question_sha": "44573bdf90830fdc",
+  "answer": [
+   1.3400990445651935,
+   0.9796124015771563,
+   0.398679465758145,
+   196.33017922004365,
+   1940.2894742973856
+  ]
+ },
+ "seismic_elf_packet/eval/easy/0": {
+  "question_sha": "3dccf83eb8ed9146",
+  "answer": [
+   0.2511643208577807,
+   22.0
+  ]
+ },
+ "seismic_elf_packet/eval/medium/0": {
+  "question_sha": "e1dcfec27178d215",
+  "answer": [
+   0.25637220383774045,
+   0.266,
+   1141.14
+  ]
+ },
+ "seismic_elf_packet/eval/hard/0": {
+  "question_sha": "d26d6bd7fe4ab271",
+  "answer": [
+   1.1413735685139492,
+   0.03833100853821402,
+   375.64388367449743,
+   88.58303658073
+  ]
+ },
+ "seismic_elf_packet/eval/expert/0": {
+  "question_sha": "8cb7908b7f9480ce",
+  "answer": [
+   0.8050875614438879,
+   0.09375,
+   1889.0625,
+   1.152543780721944,
+   603.5251429435539
+  ]
+ },
+ "snow_packet/eval/easy/0": {
+  "question_sha": "371580051f9cbd9c",
+  "answer": [
+   39.501000000000005,
+   39.501000000000005
+  ]
+ },
+ "snow_packet/eval/medium/0": {
+  "question_sha": "bedfe6abd385392d",
+  "answer": [
+   19.488,
+   20.0,
+   6.200727272727272
+  ]
+ },
+ "snow_packet/eval/hard/0": {
+  "question_sha": "9772207b70cfd6c7",
+  "answer": [
+   54.599999999999994,
+   6.108041832707265,
+   24.43216733082906,
+   135.242659506681
+  ]
+ },
+ "snow_packet/eval/expert/0": {
+  "question_sha": "d611e5596dc20ebc",
+  "answer": [
+   25.535999999999998,
+   3.651742344244984,
+   3.2400894111566587,
+   61.36729344730712,
+   4.33177550636767
+  ]
+ },
+ "diaphragm_packet/eval/easy/0": {
+  "question_sha": "7aeb61144af469a6",
+  "answer": [
+   2.5380952380952384,
+   32.995247589799504
+  ]
+ },
+ "diaphragm_packet/eval/medium/0": {
+  "question_sha": "51be9a1f6e42159b",
+  "answer": [
+   7.434883203428572,
+   81.78373877142857,
+   "D3"
+  ]
+ },
+ "diaphragm_packet/eval/hard/0": {
+  "question_sha": "daaa99bebdfb73cd",
+  "answer": [
+   198.33333333333334,
+   11.6025,
+   673.5849056603773,
+   "D1"
+  ]
+ },
+ "diaphragm_packet/eval/expert/0": {
+  "question_sha": "469d0c17a00f06e9",
+  "answer": [
+   110.97560975609755,
+   2.4414634146341463,
+   236.36363636363637,
+   1811.2527272727275,
+   "D1"
+  ]
+ },
+ "rc_beam_packet/eval/easy/0": {
+  "question_sha": "68b5454d12d588ec",
+  "answer": [
+   592.7669999999998,
+   2022.0645145333442
+  ]
+ },
+ "rc_beam_packet/eval/medium/0": {
+  "question_sha": "ecb49bf8a73f7985",
+  "answer": [
+   517.18082,
+   2445.503555145448,
+   0.007359913003735472
+  ]
+ },
+ "rc_beam_packet/eval/hard/0": {
+  "question_sha": "c18ad75e4d2c54a5",
+  "answer": [
+   437.73952,
+   2285.132784669362,
+   2412,
+   460.613317722353
+  ]
+ },
+ "rc_beam_packet/eval/expert/0": {
+  "question_sha": "d89b6ea3cc6de183",
+  "answer": [
+   174.23561999999998,
+   1102.804628804322,
+   1206,
+   189.8133792882353,
+   0.023779876129556298
+  ]
+ },
+ "footing_packet/eval/easy/0": {
+  "question_sha": "9f3a4e0328ad433d",
+  "answer": [
+   14.0,
+   5.581632653061225
+  ]
+ },
+ "footing_packet/eval/medium/0": {
+  "question_sha": "11565efcddce7256",
+  "answer": [
+   3.0,
+   2772.0,
+   3162.7362520450547
+  ]
+ },
+ "footing_packet/eval/hard/0": {
+  "question_sha": "0de4bf8dbf159aa7",
+  "answer": [
+   12.5,
+   5.312,
+   26.0,
+   882.4692629208113
+  ]
+ },
+ "footing_packet/eval/expert/0": {
+  "question_sha": "2aa66de820927674",
+  "answer": [
+   2.8,
+   321.9387755102041,
+   575.0,
+   2569.56685552254,
+   89.52510502345433
+  ]
+ },
+ "steel_column_packet/eval/easy/0": {
+  "question_sha": "aeba1e5c7be6410d",
+  "answer": [
+   491.832,
+   501.89977990825525
+  ]
+ },
+ "steel_column_packet/eval/medium/0": {
+  "question_sha": "28161475c0248bf1",
+  "answer": [
+   752.8400000000001,
+   "W14x82",
+   826.5261117652022
+  ]
+ },
+ "steel_column_packet/eval/hard/0": {
+  "question_sha": "b98bd2e3a45d56a8",
+  "answer": [
+   3849.3,
+   "W310x129",
+   53.205128205128204,
+   4170.006442136523
+  ]
+ },
+ "steel_column_packet/eval/expert/0": {
+  "question_sha": "b6294cb69e52e590",
+  "answer": [
+   1.497941818783864,
+   847.2833804445513,
+   "W200x46",
+   96.48127128263337,
+   925.6327493326919
+  ]
  }
 }

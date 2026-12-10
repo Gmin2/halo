@@ -71,3 +71,33 @@ def test_token_cap(runs):
 def test_refuses_items_that_overlap_the_eval(runs):
     with pytest.raises(ValueError, match="share a question"):
         build(ITEMS, runs, exclude=[ITEMS[1]["question"]])
+
+
+def test_careful_prefers_a_high_trace_on_hard_packets(tmp_path):
+    hard = make_split("train-test", 1, ["pump_packet", "beam"], ["hard"])
+    pump, beam = hard
+    for name, effort, toks in (("low", "low", 800), ("high", "high", 6000)):
+        write_run(tmp_path / name, effort, [
+            {"id": it["id"], "completion": reply(it), "reasoning": effort, "completion_tokens": toks,
+             "finish_reason": "stop"} for it in hard])
+    runs = load_runs([tmp_path / "low", tmp_path / "high"])
+    plain = {r["id"]: r["messages"][1]["reasoning_content"] for r in build(hard, runs, label_effort="low")}
+    assert plain == {pump["id"]: "low", beam["id"]: "low"}
+    rows = {r["id"]: r for r in build(hard, runs, label_effort="low", careful=True)}
+    assert rows[pump["id"]]["messages"][1]["reasoning_content"] == "high"
+    assert rows[pump["id"]]["reasoning_effort"] == "low"
+    assert rows[beam["id"]]["messages"][1]["reasoning_content"] == "low"  # single formulas keep the short trace
+    capped = build(hard, runs, careful=True, careful_max_tokens=5000)
+    assert {r["messages"][1]["reasoning_content"] for r in capped} == {"low"}
+    # no right high reply: fall back to the low one
+    write_run(tmp_path / "high2", "high", [
+        {"id": pump["id"], "completion": reply(pump, right=False), "reasoning": "high", "completion_tokens": 6000,
+         "finish_reason": "stop"}])
+    rows = build(hard, load_runs([tmp_path / "low", tmp_path / "high2"]), careful=True)
+    assert {r["messages"][1]["reasoning_content"] for r in rows} == {"low"}
+
+
+def test_drop_stale_traces(runs):
+    assert build(ITEMS, runs, drop_traces=[("beam", "short")])[0]["messages"][1]["reasoning_content"] == "long " * 50
+    assert build(ITEMS, runs, drop_traces=[("beam", "short|long")]) == []
+    assert len(build(ITEMS, runs, drop_traces=[("pump_packet", "short")])) == 1

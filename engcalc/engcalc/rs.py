@@ -62,6 +62,13 @@ def gold_too_early(it, reasoning, head=0.2):
 
 
 STAGES = ("low", "medium", "high", "hint", "general")
+CAREFUL = ("hard", "expert")
+
+
+def careful_items(items):
+    """Packet items at hard or expert: these get a high-effort reply even when low already solved them, so the
+    row builder can teach low effort the careful working instead of the base model's own low-effort trace."""
+    return [it for it in items if it["difficulty"] in CAREFUL and "parts" in it]
 # easy and medium items finish at low in about 1-1.5k tokens and expert at high in about 15k; a capped reply counts
 # as unsolved and moves on to the next stage
 MAX_TOKENS = {"low": 8192, "medium": 16384, "high": 32768}
@@ -72,7 +79,8 @@ def run_stages(items_path, root, run, stages=STAGES, log=print, general_path=Non
 
     low: one seed on every item. medium: one seed on items low missed. high: one seed on what is left, then a second
     seed on what that missed. hint: one medium-effort gold-hint retry on items still unsolved. general: the general
-    prompts once at low and once at medium. run(items_path, effort, seed, out, extra_args) runs one
+    prompts once at low and once at medium. careful: one high seed (seed 10) on every hard or expert packet item,
+    solved or not; not in the default stages. run(items_path, effort, seed, out, extra_args) runs one
     engcalc.evaluate pass and returns its seconds.
     """
     items = [json.loads(line) for line in open(items_path)]
@@ -88,6 +96,16 @@ def run_stages(items_path, root, run, stages=STAGES, log=print, general_path=Non
                 for effort in ("low", "medium"):
                     timings[f"general-{effort}"] = run(general_path, effort, 0, root / f"general-{effort}-s0",
                                                        cap(effort))
+            continue
+        if stage == "careful":
+            path = root / "todo-careful.jsonl"
+            todo = careful_items(items)
+            with open(path, "w") as fh:
+                for it in todo:
+                    fh.write(json.dumps(it) + "\n")
+            timings["careful-todo"] = len(todo)
+            log(f"careful: {len(todo)} hard and expert packet items at high")
+            timings["careful-s10"] = run(str(path), "high", 10, root / "rs-careful-s10", cap("high"))
             continue
         if stage == "low":
             timings["low-s0"] = run(items_path, "low", 0, root / "rs-low-s0", cap("low"))

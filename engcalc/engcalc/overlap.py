@@ -21,13 +21,19 @@ def key(it):
     return it["task"], tuple(NUMS.findall(it["question"]))
 
 
+def layout(it):
+    """The table header rows of an item: a task that prints its tables in si or us units has one layout per system."""
+    return tuple(line for line in it["question"].splitlines() if line.startswith("| ") and "---" not in line
+                 and not any(c.isdigit() for c in line))
+
+
 def own_numbers(items):
-    """Per item, the multiset of numbers that are not boilerplate for its task."""
-    by_task = {}
+    """Per item, the multiset of numbers that are not boilerplate for its task and table layout."""
+    groups = {}
     for it in items:
-        by_task.setdefault(it["task"], []).append(it)
+        groups.setdefault((it["task"], layout(it)), []).append(it)
     out = {}
-    for task, group in by_task.items():
+    for group in groups.values():
         seen = Counter(n for it in group for n in set(NUMS.findall(it["question"])))
         common = {n for n, c in seen.items() if c > len(group) / 2}
         for it in group:

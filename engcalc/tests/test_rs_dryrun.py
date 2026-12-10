@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from engcalc import make_split  # noqa: E402
-from engcalc.rs import HINT, gold_too_early, leans_on_hint, run_stages  # noqa: E402
+from engcalc.rs import HINT, careful_items, gold_too_early, leans_on_hint, run_stages  # noqa: E402
 from engcalc.sft import build, load_runs  # noqa: E402
 
 ITEMS = make_split("dryrun", {"easy": 1, "medium": 1, "hard": 1, "expert": 2},
@@ -107,6 +107,11 @@ def test_staged_sampling_then_sft_rows(tmp_path):
     med = [json.loads(x) for x in open(tmp_path / "rs" / "rs-medium-s0" / "preds.jsonl")]
     assert len(med) == n_hard + n_expert
     assert len(open(tmp_path / "rs" / "rs-high-s1" / "preds.jsonl").readlines()) == odd
+
+    c = run_stages(items_path, tmp_path / "rs", run, stages=("careful",), log=lambda *_: None)
+    careful = [json.loads(x) for x in open(tmp_path / "rs" / "rs-careful-s10" / "preds.jsonl")]
+    assert c["careful-todo"] == len(careful) == len(careful_items(ITEMS)) > 0
+    assert all(it["difficulty"] in ("hard", "expert") and "parts" in it for it in careful_items(ITEMS))
 
     runs = load_runs(sorted((tmp_path / "rs").glob("rs-*")) + sorted((tmp_path / "rs").glob("general-*")))
     rows = build(ITEMS + GENERAL, runs, label_effort="low", max_hint_frac=1)

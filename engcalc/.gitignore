@@ -4,3 +4,4 @@ runs/*
 data/train.jsonl
 data/general.jsonl
 data/sft-*.jsonl
+data/train_struct.jsonl
