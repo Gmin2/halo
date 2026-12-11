@@ -37,6 +37,7 @@ from halo.checkpoint.format import RUN_PLAN_FILE
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.entrypoints import script as script_entry
 from halo.entrypoints.script import ScriptContext, configure_balancing_and_build_callbacks
+from halo.models import gradient_checkpointing_plan as plan_model
 from halo.models.gradient_checkpointing import enable_scoped_gradient_checkpointing
 from halo.models.gradient_checkpointing_plan import (
     CHECKPOINTING_OFF,
@@ -989,6 +990,39 @@ def test_sft_hands_the_plan_the_rows_its_collator_builds(tmp_path, yaml_body, pr
     # Unpacked rows are bounded at max_length, so a full micro-batch holds batch x max_length tokens.
     full_shape_tokens = None if packed_rows else 2 * SEQ
     assert captured == {"packed_rows": packed_rows, "multimodal_rows": vlm, "full_shape_tokens": full_shape_tokens}
+
+
+@pytest.fixture
+def planned_families(monkeypatch):
+    families = set()
+    monkeypatch.setattr(plan_model, "_default_planned_model_types", families)
+    return families
+
+
+def _family_default_plan(model_type, **kwargs):
+    model = SimpleNamespace(config=SimpleNamespace(model_type=model_type))
+    return build_gradient_checkpointing_plan_callback(
+        None, model, None, None, packed_rows=True, multimodal_rows=False, family_default=True, **kwargs
+    )
+
+
+def test_a_family_registers_its_default_plan(planned_families):
+    assert not plan_model.is_default_planned("muse_glimmer")
+    plan_model.register_default_plan("muse_glimmer")
+    plan_model.register_default_plan("muse_glimmer")
+    assert plan_model.is_default_planned("muse_glimmer") and planned_families == {"muse_glimmer"}
+    assert not plan_model.is_default_planned(None)
+
+
+def test_a_family_default_is_quiet_where_a_requested_plan_raises(planned_families, monkeypatch):
+    plan_model.register_default_plan("muse_glimmer")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert _family_default_plan("muse_glimmer") is None  # a requested plan raises off CUDA
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    assert _family_default_plan("qwen3") is None  # a family that does not plan by default
+    monkeypatch.setattr(plan_callback, "build_plan_context", lambda *args, **kwargs: "context")
+    monkeypatch.setattr(plan_callback, "refusal_reasons", lambda context: ["activation offload"])
+    assert _family_default_plan("muse_glimmer") is None  # a refusal reason a requested plan would raise with
 
 
 if __name__ == "__main__":

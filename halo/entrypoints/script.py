@@ -242,18 +242,24 @@ def configure_balancing_and_build_callbacks(
         generate_callback=generate_callback,
         max_seq_len=max_seq_len,
     )
-    if args.gradient_checkpointing_plan == "auto":
-        callbacks.append(
-            build_gradient_checkpointing_plan_callback(
-                training_config,
-                model,
-                context.parallelism_config,
-                context.trainer_cls,
-                packed_rows=packed_rows,
-                multimodal_rows=multimodal_rows,
-                full_shape_tokens=full_shape_tokens,
-            )
+    # A run that leaves the plan off still takes it where the model's family plans by default and nothing refuses it;
+    # a frozen MTP trunk holds no graph to plan.
+    family_default = (
+        args.gradient_checkpointing_plan == "off" and getattr(training_config, "mtp_train_scope", None) != "head_only"
+    )
+    if args.gradient_checkpointing_plan == "auto" or family_default:
+        plan = build_gradient_checkpointing_plan_callback(
+            training_config,
+            model,
+            context.parallelism_config,
+            context.trainer_cls,
+            packed_rows=packed_rows,
+            multimodal_rows=multimodal_rows,
+            full_shape_tokens=full_shape_tokens,
+            family_default=family_default,
         )
+        if plan is not None:
+            callbacks.append(plan)
     return callbacks
 
 

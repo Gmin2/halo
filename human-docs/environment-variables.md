@@ -91,6 +91,8 @@ the default.
   - `HALO_GATED_RESIDUAL_KERNELS=0`: the gated residuals of Qwen3.8-Flash-Next.
   - `HALO_MUSE_GLIMMER_KERNELS=0`: the RMS norms, the q/k norm and rotary,
     the LoRA update, the MLP combine and the fused head loss of Muse Glimmer.
+  - `HALO_MUSE_GLIMMER_CHECKPOINT_PLAN=0`: the default checkpointing plan of
+    Muse Glimmer, which goes back to checkpointing every layer.
   - `HALO_MUSE_GLIMMER_FP8_BASE=0`: the fp8 frozen base under a Muse Glimmer
     LoRA, which goes back to bf16.
   - `HALO_MUSE_GLIMMER_FP8_BACKWARD=0`: the fp8 input gradient of that base,

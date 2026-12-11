@@ -30,10 +30,12 @@ from halo.models.gradient_checkpointing_plan import (
     candidate_policies,
     checkpointed_layer_count,
     fingerprint_mismatches,
+    is_default_planned,
     measured_short_of_full_shape,
     plan_budget_bytes,
     plan_layers,
     recompute_floor_index,
+    refusal_reasons,
     reject_unplannable_run,
     resolve_policy,
 )
@@ -376,9 +378,31 @@ def build_gradient_checkpointing_plan_callback(
     packed_rows: bool,
     multimodal_rows: bool,
     full_shape_tokens: int | None = None,
-) -> GradientCheckpointingPlanCallback:
+    family_default: bool = False,
+) -> GradientCheckpointingPlanCallback | None:
     """COLLECTIVE: the callback, floored by the record in ``output_dir`` and budgeted on the world's smallest device.
-    Raises ``ValueError`` with every reason the run cannot take a plan, and on every rank when fingerprints differ."""
+    Raises ``ValueError`` with every reason the run cannot take a plan, and on every rank when fingerprints differ.
+    ``family_default`` is a run that left the plan off under a family that plans by default: it gets the callback
+    only off CPU and with no refusal reason, else None."""
+    if family_default:
+        if not torch.cuda.is_available() or not is_default_planned(getattr(model.config, "model_type", None)):
+            return None
+        context = build_plan_context(
+            training_config,
+            model,
+            parallelism_config,
+            trainer_cls,
+            packed_rows=packed_rows,
+            multimodal_rows=multimodal_rows,
+            full_shape_tokens=full_shape_tokens,
+        )
+        if refusal_reasons(context):
+            return None
+        if is_global_main_process():
+            logger.info(
+                "Gradient-checkpointing plan: on by this model family's default; its family page names the knob that "
+                "turns it off."
+            )
     if not torch.cuda.is_available():
         raise ValueError("gradient_checkpointing_plan: auto measures CUDA allocator readings and needs a GPU.")
     context = build_plan_context(

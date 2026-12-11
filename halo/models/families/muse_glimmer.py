@@ -12,6 +12,7 @@ from liger_kernel.transformers.functional import liger_fused_linear_cross_entrop
 from peft.tuners.lora import layer as lora_layer
 from torch.nn.modules import module as nn_module
 from transformers.models.muse_glimmer import modeling_muse_glimmer
+from transformers.models.muse_glimmer.configuration_muse_glimmer import MuseGlimmerConfig
 
 from halo.env import env_flag
 from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
@@ -26,6 +27,7 @@ from halo.kernels.lowp.frozen_fp8_linear import (
 )
 from halo.kernels.qk_norm_rope import qk_norm_rope, supports_qk_norm_rope
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.gradient_checkpointing_plan import register_default_plan
 from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 
@@ -381,6 +383,8 @@ def apply_muse_glimmer_patches() -> None:
     register_kernel_warmup(warm_muse_glimmer_qk_kernel)
     register_kernel_warmup(warm_muse_glimmer_mlp_kernel)
     register_kernel_warmup(warm_muse_glimmer_fp8_base)
+    if env_flag("HALO_MUSE_GLIMMER_CHECKPOINT_PLAN", True):
+        register_default_plan(MuseGlimmerConfig.model_type)
     # peft's class, so every adapter in the process; one model is loaded a run, and this one is Glimmer.
     if lora_layer.Linear.forward is not _lora_linear_forward:
         verify_upstream_parameters(

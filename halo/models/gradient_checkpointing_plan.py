@@ -21,6 +21,8 @@ EP_BUDGET_FRACTION = 0.75
 PLAN_OFF_REMEDY = (
     "Set gradient_checkpointing_plan: off (with gradient_checkpointing_kwargs.every_n_layers for a fixed policy)"
 )
+# The families whose patches plan their runs' checkpointing whenever the run leaves the plan off and can take one.
+_default_planned_model_types: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,15 @@ class GradientCheckpointingPlan:
     fingerprint: dict[str, Any]
     finished: bool = False
     version: int = RUN_PLAN_VERSION
+
+
+def register_default_plan(model_type: str) -> None:
+    """Idempotent: a run of ``model_type`` takes the plan as ``auto`` would whenever no refusal reason applies."""
+    _default_planned_model_types.add(model_type)
+
+
+def is_default_planned(model_type: str | None) -> bool:
+    return model_type in _default_planned_model_types
 
 
 def refusal_reasons(ctx: PlanContext) -> list[str]:

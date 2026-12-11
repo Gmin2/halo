@@ -285,7 +285,8 @@ class CommonScriptArguments(TorchProfilerArguments, CheckpointArguments, ModelLo
             "rows, packed or bounded at max_length (unpacked ones planned only from a full-length step); refused "
             "under PP, torch_compile, auto_find_batch_size, RL rollouts, multimodal rows, "
             "activation offload, an explicit every_n_layers, model-level checkpointing or gradient_checkpointing "
-            "off. "
+            "off. off keeps every layer checkpointed, except under a family that plans by default (Muse Glimmer), "
+            "which then plans wherever nothing above refuses it. "
             "See agent-docs/training-methods/callbacks.md#gradientcheckpointingplancallback."
         },
     )
