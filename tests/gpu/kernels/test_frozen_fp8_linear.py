@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """The frozen fp8 linear on CUDA at Muse Glimmer's widths: the forward and the input gradient, in fp8 or as a bf16 GEMM
 on the dequantized weight, stay within e4m3 rounding of bf16's at short, odd and long lengths, the weights take half
-or all of bf16's memory, both fp8 GEMMs beat bf16's at 4k tokens, and the warm-up compiles every kernel a step runs."""
+or all of bf16's memory, both fp8 GEMMs beat bf16's at 4k tokens, the fused LoRA dropout matches an eager one and saves
+a shared input once, and the warm-up compiles every kernel a step runs."""
 
 import itertools
 
@@ -11,12 +12,13 @@ from torch import nn
 
 from halo.kernels.lowp.frozen_fp8_linear import (
     E4M3,
+    _apply_dropout,
+    _apply_dropout_kernel,
     _cast_rows_dropout_kernel,
     _cast_rows_kernel,
     _dequantize_kernel,
-    _dropout_grad_kernel,
     apply_fp8_weight,
-    fp8_linear_with_dropout,
+    fused_lora_dropout,
     supports_fp8_weight,
     warm_fp8_kernels,
 )
@@ -105,7 +107,7 @@ def test_faster_than_bf16_at_4k() -> None:
     assert fp8 < 0.85 * bf16, (bf16, fp8)
 
 
-_KERNELS = (_cast_rows_kernel, _dequantize_kernel, _cast_rows_dropout_kernel, _dropout_grad_kernel)
+_KERNELS = (_cast_rows_kernel, _dequantize_kernel, _cast_rows_dropout_kernel, _apply_dropout_kernel)
 
 
 def _compiled() -> dict[str, int]:
@@ -113,45 +115,78 @@ def _compiled() -> dict[str, int]:
     return {kernel.fn.__name__: len(kernel.device_caches[device][0]) for kernel in _KERNELS}
 
 
-def test_dropout_shares_the_cast_and_redraws_its_mask(rows: int) -> None:
-    p = 0.05
-    linear = _linear(*SHAPES["gate"])
-    apply_fp8_weight(linear)
-    x = _input(rows, SHAPES["gate"][1]).requires_grad_()
-    plain = linear(x).detach()
+def _mask(x2d: torch.Tensor, p: float) -> torch.Tensor:
+    """The fused path's keep mask for the next seed the CPU generator gives, scaled by 1 / (1 - p), in fp32."""
     rng = torch.get_rng_state()
-    out, dropped = fp8_linear_with_dropout(linear, x, p)
+    seed = int(torch.randint(2**31 - 1, ()))
     torch.set_rng_state(rng)
-    _, again = fp8_linear_with_dropout(linear, x.detach(), p)
-    # The base sees the undropped input through the same cast, so its output is the plain fp8 forward's.
+    ones = torch.ones_like(x2d)
+    return (_apply_dropout(ones, seed, int(p * 2**31), 1 / (1 - p)) != 0).float() * (1 / (1 - p))
+
+
+def test_fused_lora_dropout_matches_an_eager_dropout(rows: int, fp8: bool) -> None:
+    p = 0.05
+    base = _linear(*SHAPES["gate"])
+    if fp8:
+        apply_fp8_weight(base)
+    k = SHAPES["gate"][1]
+    x = _input(rows, k).requires_grad_()
+    a = (torch.randn(64, k, device="cuda") * 0.02).to(torch.bfloat16).requires_grad_()
+    plain = base(x).detach()
+    mask = _mask(x.detach().reshape(-1, k), p).view(x.shape)
+    out, hidden = fused_lora_dropout(base, x, a, p)
+    # The base sees the undropped input (an fp8 base through the dropout pass's cast), as its plain forward does.
     assert torch.equal(out, plain)
-    assert torch.equal(dropped, again), "the same generator state must drop the same elements"
-    kept = dropped != 0
-    expected = (x.detach().float() * (1 / (1 - p))).to(torch.bfloat16)
-    assert torch.equal(dropped[kept], expected[kept])
+    x_ref, a_ref = x.detach().clone().requires_grad_(), a.detach().clone().requires_grad_()
+    hidden_ref = (x_ref.float() * mask).to(torch.bfloat16) @ a_ref.t()
+    assert torch.equal(hidden, hidden_ref)
     if rows > 1000:
-        share = 1 - kept.float().mean().item()
-        log(f"  rows={rows}: dropped {share:.4f} of the elements at p={p}")
+        share = (mask == 0).float().mean().item()
+        log(f"  rows={rows} fp8={fp8}: dropped {share:.4f} of the elements at p={p}")
         assert abs(share - p) < 2e-3, share
-    # Through the adapter's path alone, the gradient is the redrawn mask times 1 / (1 - p); the forward's mask shows
-    # only where x is not zero.
-    grad = torch.randn_like(dropped)
-    (dropped * grad).sum().backward()
-    seen = (x.detach() != 0) & (grad != 0)
-    mismatched = (((x.grad != 0) != kept) & seen).sum().item()
-    assert mismatched == 0, f"{mismatched} elements where the backward's mask is not the forward's"
-    expected = torch.where(kept, grad.float() * (1 / (1 - p)), 0.0).to(torch.bfloat16)
-    torch.testing.assert_close(x.grad[seen], expected[seen])
+    grad = torch.randn_like(hidden)
+    hidden.backward(grad)
+    hidden_ref.backward(grad)
+    # The adapter's gradient from the redrawn input, the input's through the redrawn mask.
+    assert torch.equal(a.grad, a_ref.grad)
+    torch.testing.assert_close(x.grad, x_ref.grad)
+
+
+def test_three_adapters_save_their_shared_input_once() -> None:
+    k, rows = SHAPES["gate"][1], 4096
+    x = _input(rows, k).requires_grad_()
+    bases = [_linear(*SHAPES["q"]) for _ in range(3)]
+    adapters = [(torch.randn(64, k, device="cuda") * 0.02).to(torch.bfloat16).requires_grad_() for _ in range(3)]
+
+    def saved_bytes(fused: bool) -> int:
+        torch.cuda.synchronize()
+        before = torch.cuda.memory_allocated()
+        outs = []
+        for base, a in zip(bases, adapters, strict=True):
+            if fused:
+                outs.append(fused_lora_dropout(base, x, a, 0.05))
+            else:
+                outs.append((base(x), torch.nn.functional.dropout(x, 0.05) @ a.t()))
+        torch.cuda.synchronize()
+        held = torch.cuda.memory_allocated() - before
+        del outs
+        return held
+
+    eager, fused = saved_bytes(False), saved_bytes(True)
+    log(f"  three adapters on one [{rows}, {k}] input hold {eager / 2**20:.0f} -> {fused / 2**20:.0f} MiB")
+    # Eager keeps three dropped copies and three masks; the fused path keeps x, which is already alive.
+    assert fused <= eager - 3 * rows * k * 2, (eager, fused)
 
 
 def test_dropout_under_a_checkpoint_matches_the_plain_run() -> None:
     linear = _linear(*SHAPES["gate"])
     apply_fp8_weight(linear)
     x = _input(1023, SHAPES["gate"][1])
+    adapter = (torch.randn(64, SHAPES["gate"][1], device="cuda") * 0.02).to(torch.bfloat16)
 
     def branch(t):
-        out, dropped = fp8_linear_with_dropout(linear, t, 0.1)
-        return out.float().pow(2).sum() + dropped.float().pow(2).sum()
+        out, hidden = fused_lora_dropout(linear, t, adapter, 0.1)
+        return out.float().pow(2).sum() + hidden.float().pow(2).sum()
 
     grads = []
     for checkpointed in (False, True):
@@ -206,8 +241,9 @@ def test_the_warm_up_leaves_nothing_to_compile() -> None:
         batch = _input(1001, in_features)
         for x in (batch, batch[:, :1], batch[:, 3:], _input(4096, in_features)):
             linear(x.detach().requires_grad_()).sum().backward()
-            out, dropped = fp8_linear_with_dropout(linear, x.detach().requires_grad_(), 0.05)
-            (out.float().sum() + dropped.float().sum()).backward()
+            adapter = torch.zeros(16, in_features, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+            out, hidden = fused_lora_dropout(linear, x.detach().requires_grad_(), adapter, 0.05)
+            (out.float().sum() + hidden.float().sum()).backward()
     assert _compiled() == warmed, (warmed, _compiled())
 
 
@@ -222,10 +258,13 @@ def run(ctx) -> dict:
                      lambda: test_matches_bf16_within_e4m3(name, rows, back))  # fmt: skip
     for back in (False, True):
         record_check(checks, f"weight_memory[fp8_backward={back}]", lambda: test_the_weight_memory(back))
-    for rows in ROWS:
+    for rows, fp8 in itertools.product(ROWS, (True, False)):
         record_check(
-            checks, f"dropout_shares_the_cast[{rows}]", lambda: test_dropout_shares_the_cast_and_redraws_its_mask(rows)
+            checks,
+            f"fused_lora_dropout[{rows},fp8={fp8}]",
+            lambda: test_fused_lora_dropout_matches_an_eager_dropout(rows, fp8),
         )
+    record_check(checks, "shared_input_saved_once", test_three_adapters_save_their_shared_input_once)
     record_check(checks, "dropout_under_a_checkpoint", test_dropout_under_a_checkpoint_matches_the_plain_run)
     record_check(checks, "faster_than_bf16_at_4k", test_faster_than_bf16_at_4k)
     record_check(checks, "fp8_input_gradient_faster_than_bf16_at_4k", test_fp8_input_gradient_faster_than_bf16_at_4k)

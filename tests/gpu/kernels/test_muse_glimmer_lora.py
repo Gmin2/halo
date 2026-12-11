@@ -29,7 +29,8 @@ class _Proj(torch.nn.Module):
 
 
 def _model(k: int, n: int):
-    model = get_peft_model(_Proj(k, n), LoraConfig(r=64, lora_alpha=128, lora_dropout=0.05, target_modules=["proj"]))
+    # No dropout: an active one draws its mask in the fused path, which test_frozen_fp8_linear.py checks.
+    model = get_peft_model(_Proj(k, n), LoraConfig(r=64, lora_alpha=128, lora_dropout=0.0, target_modules=["proj"]))
     model = model.cuda().to(torch.bfloat16)
     with torch.no_grad():
         model.base_model.model.proj.lora_B["default"].weight.normal_(std=0.02)

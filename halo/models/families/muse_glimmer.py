@@ -19,8 +19,7 @@ from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
 from halo.kernels.lowp.frozen_fp8_linear import (
     E4M3,
     apply_fp8_weight,
-    fp8_linear_with_dropout,
-    supports_fp8_dropout_input,
+    fused_lora_dropout,
     supports_fp8_shape,
     supports_fp8_weight,
     warm_fp8_kernels,
@@ -114,17 +113,19 @@ def _attention_forward(self, hidden_states, position_embeddings=None, attention_
     return self.o_proj(attn_output), attn_weights
 
 
-def _plain_linear(linear: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
-    """``linear(x)`` without ``Module.__call__``'s dispatch when nothing hooks it: a bias-free ``nn.Linear`` with no
-    forward hook of its own or global."""
-    if (
+def _hooks_free_linear(linear: torch.nn.Module) -> bool:
+    """A bias-free ``nn.Linear`` with no forward hook of its own or global, which its weight alone can stand in for."""
+    return (
         type(linear) is torch.nn.Linear
         and linear.bias is None
         and not (linear._forward_hooks or linear._forward_pre_hooks)
         and not (nn_module._global_forward_hooks or nn_module._global_forward_pre_hooks)
-    ):
-        return F.linear(x, linear.weight)
-    return linear(x)
+    )
+
+
+def _plain_linear(linear: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
+    """``linear(x)`` without ``Module.__call__``'s dispatch when nothing hooks it."""
+    return F.linear(x, linear.weight) if _hooks_free_linear(linear) else linear(x)
 
 
 def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
@@ -150,12 +151,14 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
         type(dropout) is torch.nn.Dropout
         and dropout.training
         and dropout.p > 0
+        and x.is_cuda
+        and x.dtype == torch.bfloat16
         and lora_A.weight.dtype == x.dtype
-        and supports_fp8_dropout_input(base, x)
+        and _hooks_free_linear(lora_A)
     ):
-        # One read of x for the base's fp8 cast and the adapter's dropout, and no mask kept.
-        result, dropped = fp8_linear_with_dropout(base, x, dropout.p)
-        hidden = _plain_linear(lora_A, dropped)
+        # One read of x for the dropout (and an fp8 base's cast), no mask kept, and x saved once for every adapter
+        # that reads it, where peft saves each its own dropped copy.
+        result, hidden = fused_lora_dropout(base, x, lora_A.weight, dropout.p)
     else:
         result = base(x)
         hidden = _plain_linear(lora_A, dropout(self._cast_input_dtype(x, lora_A.weight.dtype)))

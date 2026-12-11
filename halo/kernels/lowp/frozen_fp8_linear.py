@@ -88,8 +88,9 @@ def _cast_rows_dropout_kernel(
 
 
 @triton.jit(do_not_specialize=["stride", "seed", "drop_below"], do_not_specialize_on_alignment=["g_ptr"])
-def _dropout_grad_kernel(g_ptr, out_ptr, stride, seed, drop_below, keep_scale, K: tl.constexpr, BLOCK: tl.constexpr):
-    """The gradient through :func:`_cast_rows_dropout_kernel`'s dropout, its mask drawn again."""
+def _apply_dropout_kernel(g_ptr, out_ptr, stride, seed, drop_below, keep_scale, K: tl.constexpr, BLOCK: tl.constexpr):
+    """:func:`_cast_rows_dropout_kernel`'s dropout applied to ``g``, its mask drawn again: the dropped input itself
+    from ``x``, or the gradient through it."""
     row = tl.program_id(0).to(tl.int64)
     cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
     mask = cols < K
@@ -120,38 +121,53 @@ def _cast_rows(t: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return q, scale
 
 
-class _CastRowsDropout(torch.autograd.Function):
-    """``(e4m3 rows, their scales, dropout(x))`` of a 2-D ``x`` whose rows are contiguous, one read of ``x``; only the
-    dropped copy carries a gradient."""
+def _apply_dropout(t: torch.Tensor, seed: int, drop_below: int, keep_scale: float) -> torch.Tensor:
+    rows, k = t.shape
+    if t.stride(-1) != 1:
+        t = t.contiguous()
+    out = torch.empty(rows, k, dtype=t.dtype, device=t.device)
+    if rows:
+        grid = (rows, triton.cdiv(k, _DEQUANT_BLOCK))
+        _apply_dropout_kernel[grid](t, out, t.stride(0), seed, drop_below, keep_scale, K=k, BLOCK=_DEQUANT_BLOCK)
+    return out
+
+
+class _DroppedLowRank(torch.autograd.Function):
+    """``dropout(x) @ a.t()`` for a 2-D ``x`` whose rows are contiguous, saving ``x`` (one copy however many adapters
+    read it) where an eager dropout saves each its own dropped copy; the backward draws the dropped input and the
+    gradient's mask again. With ``cast``, the same pass also writes ``x``'s e4m3 rows and their scales."""
 
     @staticmethod
-    def forward(ctx, x: torch.Tensor, p: float, seed: int):
+    def forward(ctx, x: torch.Tensor, a: torch.Tensor, p: float, seed: int, cast: bool):
         rows, k = x.shape
-        q = torch.empty(rows, k, dtype=E4M3, device=x.device)
-        scale = torch.empty(rows, 1, dtype=torch.float32, device=x.device)
-        dropped = torch.empty(rows, k, dtype=x.dtype, device=x.device)
         # Under 2^31 for every p < 1, so the launcher always passes an i32 and no p compiles another binary.
         drop_below, keep_scale = int(p * 2**31), 1.0 / (1.0 - p)
-        if rows:
-            _cast_rows_dropout_kernel[(rows,)](
-                x, q, scale, dropped, x.stride(0), seed, drop_below, keep_scale, K=k, BLOCK=_CAST_BLOCK
-            )
-        ctx.mark_non_differentiable(q, scale)
+        q = scale = None
+        if cast:
+            q = torch.empty(rows, k, dtype=E4M3, device=x.device)
+            scale = torch.empty(rows, 1, dtype=torch.float32, device=x.device)
+            dropped = torch.empty(rows, k, dtype=x.dtype, device=x.device)
+            if rows:
+                _cast_rows_dropout_kernel[(rows,)](
+                    x, q, scale, dropped, x.stride(0), seed, drop_below, keep_scale, K=k, BLOCK=_CAST_BLOCK
+                )
+            ctx.mark_non_differentiable(q, scale)
+        else:
+            dropped = _apply_dropout(x, seed, drop_below, keep_scale)
+        ctx.save_for_backward(x, a)
         ctx.seed, ctx.drop_below, ctx.keep_scale = seed, drop_below, keep_scale
-        return q, scale, dropped
+        return q, scale, dropped @ a.t()
 
     @staticmethod
     def backward(ctx, _q, _scale, grad: torch.Tensor):
-        rows, k = grad.shape
-        if grad.stride(-1) != 1:
-            grad = grad.contiguous()
-        out = torch.empty(rows, k, dtype=grad.dtype, device=grad.device)
-        if rows:
-            grid = (rows, triton.cdiv(k, _DEQUANT_BLOCK))
-            _dropout_grad_kernel[grid](
-                grad, out, grad.stride(0), ctx.seed, ctx.drop_below, ctx.keep_scale, K=k, BLOCK=_DEQUANT_BLOCK
-            )
-        return out, None, None
+        x, a = ctx.saved_tensors
+        mask = (ctx.seed, ctx.drop_below, ctx.keep_scale)
+        grad_x = grad_a = None
+        if ctx.needs_input_grad[1]:
+            grad_a = grad.t() @ _apply_dropout(x, *mask)
+        if ctx.needs_input_grad[0]:
+            grad_x = _apply_dropout(grad @ a, *mask)
+        return grad_x, grad_a, None, None, None
 
 
 def _dequantize(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -199,23 +215,26 @@ def _fp8_forward(self: nn.Linear, x: torch.Tensor) -> torch.Tensor:
     return _Fp8FrozenLinear.apply(x, self.weight, self.weight_scale, self.weight_t, self.weight_t_scale)
 
 
-def fp8_linear_with_dropout(linear: nn.Linear, x: torch.Tensor, p: float) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(linear(x), dropout(x))`` for a linear :func:`apply_fp8_weight` swapped and a bf16 CUDA ``x``, one read of
-    ``x`` for the cast and the dropout. The seed comes from the CPU generator, whose state a checkpoint restores
-    before its recompute, so the recompute drops the same elements."""
+def fused_lora_dropout(
+    base: nn.Module, x: torch.Tensor, a: torch.Tensor, p: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(base(x), dropout(x) @ a.t())`` for a bf16 CUDA ``x`` and a LoRA down projection ``a``, the dropout's mask
+    never stored and its input saved once. A base :func:`apply_fp8_weight` swapped takes its e4m3 cast from the
+    dropout's pass. The seed comes from the CPU generator, whose state a checkpoint restores before its recompute,
+    so the recompute drops the same elements."""
     rows = x.reshape(-1, x.shape[-1])
     if rows.stride(-1) != 1:
         rows = rows.contiguous()
     seed = int(torch.randint(2**31 - 1, ()))
-    xq, x_scale, dropped = _CastRowsDropout.apply(rows, p, seed)
-    out = _Fp8FrozenLinear.apply(
-        x, linear.weight, linear.weight_scale, linear.weight_t, linear.weight_t_scale, xq, x_scale
-    )
-    return out, dropped.view(x.shape)
-
-
-def supports_fp8_dropout_input(linear: nn.Module, x: torch.Tensor) -> bool:
-    return linear.weight.dtype == E4M3 and x.dtype == torch.bfloat16 and x.is_cuda
+    cast = isinstance(base, nn.Linear) and base.weight.dtype == E4M3
+    xq, x_scale, hidden = _DroppedLowRank.apply(rows, a, p, seed, cast)
+    if cast:
+        out = _Fp8FrozenLinear.apply(
+            x, base.weight, base.weight_scale, base.weight_t, base.weight_t_scale, xq, x_scale
+        )
+    else:
+        out = base(x)
+    return out, hidden.view(*x.shape[:-1], a.shape[0])
 
 
 def supports_fp8_shape(out_features: int, in_features: int) -> bool:
@@ -257,16 +276,20 @@ def apply_fp8_weight(linear: nn.Linear, fp8_backward: bool = True) -> None:
 
 
 def warm_fp8_kernels(shapes: set[tuple[int, int]], device: torch.device, fp8_backward: bool = True) -> None:
-    """Compiles the cast, the cast with dropout and the dequantize for every ``(out, in)`` weight shape, so no step
-    compiles one: a kernel keys on the width alone. The CPU generator the dropout seeds draw from is left as found."""
+    """Compiles the cast, the cast with dropout, the dropout alone and the dequantize for every ``(out, in)`` weight
+    shape, so no step compiles one: a kernel keys on the width alone. The CPU generator the dropout seeds draw from is left as found."""
     rng = torch.get_rng_state()
     for out_features, in_features in sorted(shapes):
+        rank = torch.zeros(16, in_features, device=device, dtype=torch.bfloat16, requires_grad=True)
+        plain = nn.Linear(in_features, out_features, bias=False, device=device, dtype=torch.bfloat16)
+        plain.weight.requires_grad_(False)
         linear = nn.Linear(in_features, out_features, bias=False, device=device, dtype=torch.bfloat16)
         linear.weight.requires_grad_(False)
         apply_fp8_weight(linear, fp8_backward)
         for rows in (16, 17):
             x = torch.zeros(rows, in_features, device=device, dtype=torch.bfloat16, requires_grad=True)
             linear(x).sum().backward()
-            out, dropped = fp8_linear_with_dropout(linear, x, 0.5)
-            (out.sum() + dropped.sum()).backward()
+            for base in (linear, plain):
+                out, hidden = fused_lora_dropout(base, x, rank, 0.5)
+                (out.float().sum() + hidden.float().sum()).backward()
     torch.set_rng_state(rng)
