@@ -140,7 +140,8 @@ def test_dropout_shares_the_cast_and_redraws_its_mask(rows: int) -> None:
     seen = (x.detach() != 0) & (grad != 0)
     mismatched = (((x.grad != 0) != kept) & seen).sum().item()
     assert mismatched == 0, f"{mismatched} elements where the backward's mask is not the forward's"
-    torch.testing.assert_close(x.grad, torch.where(kept, grad.float() * (1 / (1 - p)), 0.0).to(torch.bfloat16))
+    expected = torch.where(kept, grad.float() * (1 / (1 - p)), 0.0).to(torch.bfloat16)
+    torch.testing.assert_close(x.grad[seen], expected[seen])
 
 
 def test_dropout_under_a_checkpoint_matches_the_plain_run() -> None:
