@@ -55,6 +55,43 @@ def _cast_rows_kernel(x_ptr, q_ptr, scale_ptr, stride, K: tl.constexpr, BLOCK: t
         tl.store(q_ptr + row * K + start + cols, tl.math.div_rn(v, scale).to(tl.float8e4nv), mask=mask)
 
 
+# The dropout mask is never stored: the backward draws it again from the seed and each element's flat offset.
+@triton.jit(do_not_specialize=["stride", "seed"], do_not_specialize_on_alignment=["x_ptr"])
+def _cast_rows_dropout_kernel(x_ptr, q_ptr, scale_ptr, y_ptr, stride, seed, p, K: tl.constexpr, BLOCK: tl.constexpr):
+    """:func:`_cast_rows_kernel`'s two passes over row ``row``, the second also writing ``dropout(x)`` in ``x``'s
+    dtype: kept where the row-major offset's uniform draw is at least ``p``, scaled by ``1 / (1 - p)``."""
+    row = tl.program_id(0).to(tl.int64)
+    src = x_ptr + row * stride
+    cols = tl.arange(0, BLOCK)
+    amax = tl.zeros([BLOCK], tl.float32)
+    for start in tl.range(0, K, BLOCK):
+        v = tl.load(src + start + cols, mask=start + cols < K, other=0.0).to(tl.float32)
+        amax = tl.maximum(amax, tl.abs(v))
+    scale = tl.math.div_rn(tl.maximum(tl.max(amax, 0), _AMAX_FLOOR_C), _E4M3_MAX)
+    tl.store(scale_ptr + row, scale)
+    keep_scale = 1.0 / (1.0 - p)
+    for start in tl.range(0, K, BLOCK):
+        mask = start + cols < K
+        raw = tl.load(src + start + cols, mask=mask, other=0.0)
+        v = raw.to(tl.float32)
+        out = row * K + start + cols
+        tl.store(q_ptr + out, tl.math.div_rn(v, scale).to(tl.float8e4nv), mask=mask)
+        keep = tl.rand(seed, out.to(tl.int32)) >= p
+        tl.store(y_ptr + out, tl.where(keep, v * keep_scale, 0.0).to(raw.dtype), mask=mask)
+
+
+@triton.jit(do_not_specialize=["stride", "seed"], do_not_specialize_on_alignment=["g_ptr"])
+def _dropout_grad_kernel(g_ptr, out_ptr, stride, seed, p, K: tl.constexpr, BLOCK: tl.constexpr):
+    """The gradient through :func:`_cast_rows_dropout_kernel`'s dropout, its mask drawn again."""
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
+    mask = cols < K
+    raw = tl.load(g_ptr + row * stride + cols, mask=mask, other=0.0)
+    keep = tl.rand(seed, (row * K + cols).to(tl.int32)) >= p
+    out = tl.where(keep, raw.to(tl.float32) * (1.0 / (1.0 - p)), 0.0)
+    tl.store(out_ptr + row * K + cols, out.to(raw.dtype), mask=mask)
+
+
 @triton.jit
 def _dequantize_kernel(w_ptr, scale_ptr, out_ptr, K: tl.constexpr, BLOCK: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
@@ -77,6 +114,34 @@ def _cast_rows(t: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return q, scale
 
 
+class _CastRowsDropout(torch.autograd.Function):
+    """``(e4m3 rows, their scales, dropout(x))`` of a 2-D ``x`` whose rows are contiguous, one read of ``x``; only the
+    dropped copy carries a gradient."""
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, p: float, seed: int):
+        rows, k = x.shape
+        q = torch.empty(rows, k, dtype=E4M3, device=x.device)
+        scale = torch.empty(rows, 1, dtype=torch.float32, device=x.device)
+        dropped = torch.empty(rows, k, dtype=x.dtype, device=x.device)
+        if rows:
+            _cast_rows_dropout_kernel[(rows,)](x, q, scale, dropped, x.stride(0), seed, p, K=k, BLOCK=_CAST_BLOCK)
+        ctx.mark_non_differentiable(q, scale)
+        ctx.p, ctx.seed = p, seed
+        return q, scale, dropped
+
+    @staticmethod
+    def backward(ctx, _q, _scale, grad: torch.Tensor):
+        rows, k = grad.shape
+        if grad.stride(-1) != 1:
+            grad = grad.contiguous()
+        out = torch.empty(rows, k, dtype=grad.dtype, device=grad.device)
+        if rows:
+            grid = (rows, triton.cdiv(k, _DEQUANT_BLOCK))
+            _dropout_grad_kernel[grid](grad, out, grad.stride(0), ctx.seed, ctx.p, K=k, BLOCK=_DEQUANT_BLOCK)
+        return out, None, None
+
+
 def _dequantize(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
     if not weight.is_cuda:
         return _dequantize_eager(weight, scale, dtype)
@@ -86,38 +151,59 @@ def _dequantize(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype) -
     return out
 
 
-def _scaled_rows_mm(x: torch.Tensor, weight_t: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
-    """``x @ weight_t`` for ``x`` cast a row at a time and an e4m3 ``weight_t`` column-major, one fp32 scale a column;
-    leading dims of ``x`` kept."""
-    rows = x.reshape(-1, x.shape[-1])
-    if rows.stride(-1) != 1:
-        rows = rows.contiguous()
-    xq, x_scale = _cast_rows(rows)
+def _scaled_rows_mm(x: torch.Tensor, weight_t: torch.Tensor, scale: torch.Tensor, cast=None) -> torch.Tensor:
+    """``x @ weight_t`` for ``x`` cast a row at a time (or its ``cast``, already made) and an e4m3 ``weight_t``
+    column-major, one fp32 scale a column; leading dims of ``x`` kept."""
+    if cast is None:
+        rows = x.reshape(-1, x.shape[-1])
+        if rows.stride(-1) != 1:
+            rows = rows.contiguous()
+        cast = _cast_rows(rows)
+    xq, x_scale = cast
     out = torch._scaled_mm(xq, weight_t, scale_a=x_scale, scale_b=scale, out_dtype=x.dtype)
     return out.reshape(*x.shape[:-1], weight_t.shape[1])
 
 
 class _Fp8FrozenLinear(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, weight, scale, weight_t, weight_t_scale) -> torch.Tensor:
+    def forward(ctx, x, weight, scale, weight_t, weight_t_scale, xq=None, x_scale=None) -> torch.Tensor:
         ctx.save_for_backward(weight, scale, weight_t, weight_t_scale)
-        return _scaled_rows_mm(x, weight.t(), scale)
+        return _scaled_rows_mm(x, weight.t(), scale, None if xq is None else (xq, x_scale))
 
     @staticmethod
     def backward(ctx, grad: torch.Tensor):
         if not ctx.needs_input_grad[0]:
-            return None, None, None, None, None
+            return (None,) * 7
         weight, scale, weight_t, weight_t_scale = ctx.saved_tensors
         if weight_t is None:
-            return grad @ _dequantize(weight, scale, grad.dtype), None, None, None, None
+            return grad @ _dequantize(weight, scale, grad.dtype), *(None,) * 6
         # The gradient cast a row (token) at a time, as the forward casts its input.
-        return _scaled_rows_mm(grad, weight_t.t(), weight_t_scale), None, None, None, None
+        return _scaled_rows_mm(grad, weight_t.t(), weight_t_scale), *(None,) * 6
 
 
 def _fp8_forward(self: nn.Linear, x: torch.Tensor) -> torch.Tensor:
     if x.dtype != torch.bfloat16 or not x.is_cuda:
         return F.linear(x, _dequantize_eager(self.weight, self.weight_scale, x.dtype))
     return _Fp8FrozenLinear.apply(x, self.weight, self.weight_scale, self.weight_t, self.weight_t_scale)
+
+
+def fp8_linear_with_dropout(linear: nn.Linear, x: torch.Tensor, p: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(linear(x), dropout(x))`` for a linear :func:`apply_fp8_weight` swapped and a bf16 CUDA ``x``, one read of
+    ``x`` for the cast and the dropout. The seed comes from the CPU generator, whose state a checkpoint restores
+    before its recompute, so the recompute drops the same elements."""
+    rows = x.reshape(-1, x.shape[-1])
+    if rows.stride(-1) != 1:
+        rows = rows.contiguous()
+    seed = int(torch.randint(2**31 - 1, ()))
+    xq, x_scale, dropped = _CastRowsDropout.apply(rows, p, seed)
+    out = _Fp8FrozenLinear.apply(
+        x, linear.weight, linear.weight_scale, linear.weight_t, linear.weight_t_scale, xq, x_scale
+    )
+    return out, dropped.view(x.shape)
+
+
+def supports_fp8_dropout_input(linear: nn.Module, x: torch.Tensor) -> bool:
+    return linear.weight.dtype == E4M3 and x.dtype == torch.bfloat16 and x.is_cuda
 
 
 def supports_fp8_shape(out_features: int, in_features: int) -> bool:
@@ -159,8 +245,9 @@ def apply_fp8_weight(linear: nn.Linear, fp8_backward: bool = True) -> None:
 
 
 def warm_fp8_kernels(shapes: set[tuple[int, int]], device: torch.device, fp8_backward: bool = True) -> None:
-    """Compiles the cast and the dequantize for every ``(out, in)`` weight shape, so no step compiles one: a kernel
-    keys on the width alone."""
+    """Compiles the cast, the cast with dropout and the dequantize for every ``(out, in)`` weight shape, so no step
+    compiles one: a kernel keys on the width alone. The CPU generator the dropout seeds draw from is left as found."""
+    rng = torch.get_rng_state()
     for out_features, in_features in sorted(shapes):
         linear = nn.Linear(in_features, out_features, bias=False, device=device, dtype=torch.bfloat16)
         linear.weight.requires_grad_(False)
@@ -168,3 +255,6 @@ def warm_fp8_kernels(shapes: set[tuple[int, int]], device: torch.device, fp8_bac
         for rows in (16, 17):
             x = torch.zeros(rows, in_features, device=device, dtype=torch.bfloat16, requires_grad=True)
             linear(x).sum().backward()
+            out, dropped = fp8_linear_with_dropout(linear, x, 0.5)
+            (out.sum() + dropped.sum()).backward()
+    torch.set_rng_state(rng)

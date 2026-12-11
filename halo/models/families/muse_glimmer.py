@@ -16,6 +16,8 @@ from halo.env import env_flag
 from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
 from halo.kernels.lowp.frozen_fp8_linear import (
     apply_fp8_weight,
+    fp8_linear_with_dropout,
+    supports_fp8_dropout_input,
     supports_fp8_shape,
     supports_fp8_weight,
     warm_fp8_kernels,
@@ -124,8 +126,20 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
     if fp8_base_enabled() and supports_fp8_weight(self.base_layer):
         apply_fp8_weight(self.base_layer, fp8_backward_enabled())
-    result = self.base_layer(x)
-    hidden = lora_A(self.lora_dropout[name](self._cast_input_dtype(x, lora_A.weight.dtype)))
+    dropout = self.lora_dropout[name]
+    if (
+        type(dropout) is torch.nn.Dropout
+        and dropout.training
+        and dropout.p > 0
+        and lora_A.weight.dtype == x.dtype
+        and supports_fp8_dropout_input(self.base_layer, x)
+    ):
+        # One read of x for the base's fp8 cast and the adapter's dropout, and no mask kept.
+        result, dropped = fp8_linear_with_dropout(self.base_layer, x, dropout.p)
+        hidden = lora_A(dropped)
+    else:
+        result = self.base_layer(x)
+        hidden = lora_A(dropout(self._cast_input_dtype(x, lora_A.weight.dtype)))
     if not result.dtype == hidden.dtype == weight.dtype:
         return (result + self.lora_B[name](hidden) * self.scaling[name]).to(result.dtype)
     out = torch.addmm(

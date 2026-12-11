@@ -6,13 +6,17 @@ or all of bf16's memory, both fp8 GEMMs beat bf16's at 4k tokens, and the warm-u
 import itertools
 
 import torch
+import torch.utils.checkpoint
 from torch import nn
 
 from halo.kernels.lowp.frozen_fp8_linear import (
     E4M3,
+    _cast_rows_dropout_kernel,
     _cast_rows_kernel,
     _dequantize_kernel,
+    _dropout_grad_kernel,
     apply_fp8_weight,
+    fp8_linear_with_dropout,
     supports_fp8_weight,
     warm_fp8_kernels,
 )
@@ -101,9 +105,57 @@ def test_faster_than_bf16_at_4k() -> None:
     assert fp8 < 0.85 * bf16, (bf16, fp8)
 
 
+_KERNELS = (_cast_rows_kernel, _dequantize_kernel, _cast_rows_dropout_kernel, _dropout_grad_kernel)
+
+
 def _compiled() -> int:
     device = torch.cuda.current_device()
-    return sum(len(kernel.device_caches[device][0]) for kernel in (_cast_rows_kernel, _dequantize_kernel))
+    return sum(len(kernel.device_caches[device][0]) for kernel in _KERNELS)
+
+
+def test_dropout_shares_the_cast_and_redraws_its_mask(rows: int) -> None:
+    p = 0.05
+    linear = _linear(*SHAPES["gate"])
+    apply_fp8_weight(linear)
+    x = _input(rows, SHAPES["gate"][1]).requires_grad_()
+    plain = linear(x).detach()
+    rng = torch.get_rng_state()
+    out, dropped = fp8_linear_with_dropout(linear, x, p)
+    torch.set_rng_state(rng)
+    _, again = fp8_linear_with_dropout(linear, x.detach(), p)
+    # The base sees the undropped input through the same cast, so its output is the plain fp8 forward's.
+    assert torch.equal(out, plain)
+    assert torch.equal(dropped, again), "the same generator state must drop the same elements"
+    kept = dropped != 0
+    expected = (x.detach().float() * (1 / (1 - p))).to(torch.bfloat16)
+    assert torch.equal(dropped[kept], expected[kept])
+    if rows > 1000:
+        share = 1 - kept.float().mean().item()
+        log(f"  rows={rows}: dropped {share:.4f} of the elements at p={p}")
+        assert abs(share - p) < 2e-3, share
+    # Through the adapter's path alone, the gradient is the redrawn mask times 1 / (1 - p).
+    grad = torch.randn_like(dropped)
+    (dropped * grad).sum().backward()
+    torch.testing.assert_close(x.grad, torch.where(kept, grad * (1 / (1 - p)), 0.0).to(torch.bfloat16))
+
+
+def test_dropout_under_a_checkpoint_matches_the_plain_run() -> None:
+    linear = _linear(*SHAPES["gate"])
+    apply_fp8_weight(linear)
+    x = _input(1023, SHAPES["gate"][1])
+
+    def branch(t):
+        out, dropped = fp8_linear_with_dropout(linear, t, 0.1)
+        return out.float().pow(2).sum() + dropped.float().pow(2).sum()
+
+    grads = []
+    for checkpointed in (False, True):
+        torch.manual_seed(3)
+        t = x.clone().requires_grad_()
+        loss = torch.utils.checkpoint.checkpoint(branch, t, use_reentrant=False) if checkpointed else branch(t)
+        loss.backward()
+        grads.append(t.grad)
+    assert torch.equal(grads[0], grads[1]), "the recompute must redraw the forward's mask"
 
 
 def _backward_ms(linear: nn.Linear, x: torch.Tensor) -> float:
@@ -136,7 +188,7 @@ def test_fp8_input_gradient_faster_than_bf16_at_4k() -> None:
 
 
 def test_the_warm_up_leaves_nothing_to_compile() -> None:
-    for kernel in (_cast_rows_kernel, _dequantize_kernel):
+    for kernel in _KERNELS:
         kernel.device_caches.clear()
     shapes = set(SHAPES.values())
     for fp8_backward in (False, True):
@@ -149,6 +201,8 @@ def test_the_warm_up_leaves_nothing_to_compile() -> None:
         batch = _input(1001, in_features)
         for x in (batch, batch[:, :1], batch[:, 3:], _input(4096, in_features)):
             linear(x.detach().requires_grad_()).sum().backward()
+            out, dropped = fp8_linear_with_dropout(linear, x.detach().requires_grad_(), 0.05)
+            (out.float().sum() + dropped.float().sum()).backward()
     assert _compiled() == warmed, (warmed, _compiled())
 
 
@@ -163,6 +217,11 @@ def run(ctx) -> dict:
                      lambda: test_matches_bf16_within_e4m3(name, rows, back))  # fmt: skip
     for back in (False, True):
         record_check(checks, f"weight_memory[fp8_backward={back}]", lambda: test_the_weight_memory(back))
+    for rows in ROWS:
+        record_check(
+            checks, f"dropout_shares_the_cast[{rows}]", lambda: test_dropout_shares_the_cast_and_redraws_its_mask(rows)
+        )
+    record_check(checks, "dropout_under_a_checkpoint", test_dropout_under_a_checkpoint_matches_the_plain_run)
     record_check(checks, "faster_than_bf16_at_4k", test_faster_than_bf16_at_4k)
     record_check(checks, "fp8_input_gradient_faster_than_bf16_at_4k", test_fp8_input_gradient_faster_than_bf16_at_4k)
     record_check(checks, "warm_up_leaves_nothing_to_compile", test_the_warm_up_leaves_nothing_to_compile)
