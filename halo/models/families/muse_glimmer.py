@@ -10,11 +10,13 @@ import torch.nn.functional as F
 from liger_kernel.ops.rms_norm import LigerRMSNormFunction
 from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
 from peft.tuners.lora import layer as lora_layer
+from torch.nn.modules import module as nn_module
 from transformers.models.muse_glimmer import modeling_muse_glimmer
 
 from halo.env import env_flag
 from halo.kernels.fused_glu import GluCombine, resolve_fused_glu_mul
 from halo.kernels.lowp.frozen_fp8_linear import (
+    E4M3,
     apply_fp8_weight,
     fp8_linear_with_dropout,
     supports_fp8_dropout_input,
@@ -110,6 +112,19 @@ def _attention_forward(self, hidden_states, position_embeddings=None, attention_
     return self.o_proj(attn_output), attn_weights
 
 
+def _plain_linear(linear: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
+    """``linear(x)`` without ``Module.__call__``'s dispatch when nothing hooks it: a bias-free ``nn.Linear`` with no
+    forward hook of its own or global."""
+    if (
+        type(linear) is torch.nn.Linear
+        and linear.bias is None
+        and not (linear._forward_hooks or linear._forward_pre_hooks)
+        and not (nn_module._global_forward_hooks or nn_module._global_forward_pre_hooks)
+    ):
+        return F.linear(x, linear.weight)
+    return linear(x)
+
+
 def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
     """peft's forward for one plain adapter with the up projection, its scale and the add to the base output in one
     addmm, where peft runs a matmul, a multiply and an add over [tokens, out] and keeps one more such tensor alive.
@@ -124,22 +139,24 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     # A sharded (DTensor) or quantized input or up projection keeps peft's path.
     if type(weight) is not torch.nn.Parameter or type(x) is not torch.Tensor:
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
-    if fp8_base_enabled() and supports_fp8_weight(self.base_layer):
-        apply_fp8_weight(self.base_layer, fp8_backward_enabled())
+    base = self.base_layer
+    # The knob and the swap's checks run until the swap; a short row's step is bound by the host.
+    if base.weight.dtype != E4M3 and fp8_base_enabled() and supports_fp8_weight(base):
+        apply_fp8_weight(base, fp8_backward_enabled())
     dropout = self.lora_dropout[name]
     if (
         type(dropout) is torch.nn.Dropout
         and dropout.training
         and dropout.p > 0
         and lora_A.weight.dtype == x.dtype
-        and supports_fp8_dropout_input(self.base_layer, x)
+        and supports_fp8_dropout_input(base, x)
     ):
         # One read of x for the base's fp8 cast and the adapter's dropout, and no mask kept.
-        result, dropped = fp8_linear_with_dropout(self.base_layer, x, dropout.p)
-        hidden = lora_A(dropped)
+        result, dropped = fp8_linear_with_dropout(base, x, dropout.p)
+        hidden = _plain_linear(lora_A, dropped)
     else:
-        result = self.base_layer(x)
-        hidden = lora_A(dropout(self._cast_input_dtype(x, lora_A.weight.dtype)))
+        result = base(x)
+        hidden = _plain_linear(lora_A, dropout(self._cast_input_dtype(x, lora_A.weight.dtype)))
     if not result.dtype == hidden.dtype == weight.dtype:
         return (result + self.lora_B[name](hidden) * self.scaling[name]).to(result.dtype)
     out = torch.addmm(
