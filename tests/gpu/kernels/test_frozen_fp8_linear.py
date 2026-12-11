@@ -108,9 +108,9 @@ def test_faster_than_bf16_at_4k() -> None:
 _KERNELS = (_cast_rows_kernel, _dequantize_kernel, _cast_rows_dropout_kernel, _dropout_grad_kernel)
 
 
-def _compiled() -> int:
+def _compiled() -> dict[str, int]:
     device = torch.cuda.current_device()
-    return sum(len(kernel.device_caches[device][0]) for kernel in _KERNELS)
+    return {kernel.fn.__name__: len(kernel.device_caches[device][0]) for kernel in _KERNELS}
 
 
 def test_dropout_shares_the_cast_and_redraws_its_mask(rows: int) -> None:

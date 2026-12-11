@@ -57,9 +57,9 @@ def _cast_rows_kernel(x_ptr, q_ptr, scale_ptr, stride, K: tl.constexpr, BLOCK: t
 
 @triton.jit
 def _kept(seed, offsets, drop_below):
-    """An element survives dropout when its offset's Philox word is at least ``drop_below`` (``p * 2^32``): an integer
-    compare, so the forward and the backward's redraw agree bit for bit."""
-    return tl.randint(seed, offsets.to(tl.uint32)).to(tl.uint32) >= drop_below.to(tl.uint32)
+    """An element survives dropout when the top 31 bits of its offset's Philox word are at least ``drop_below``
+    (``p * 2^31``): an integer compare, so the forward and the backward's redraw agree bit for bit."""
+    return (tl.randint(seed, offsets.to(tl.uint32)).to(tl.uint32) >> 1).to(tl.int32) >= drop_below
 
 
 # The dropout mask is never stored: the backward draws it again from the seed and each element's flat offset.
@@ -130,7 +130,8 @@ class _CastRowsDropout(torch.autograd.Function):
         q = torch.empty(rows, k, dtype=E4M3, device=x.device)
         scale = torch.empty(rows, 1, dtype=torch.float32, device=x.device)
         dropped = torch.empty(rows, k, dtype=x.dtype, device=x.device)
-        drop_below, keep_scale = min(int(p * 2**32), 2**32 - 1), 1.0 / (1.0 - p)
+        # Under 2^31 for every p < 1, so the launcher always passes an i32 and no p compiles another binary.
+        drop_below, keep_scale = int(p * 2**31), 1.0 / (1.0 - p)
         if rows:
             _cast_rows_dropout_kernel[(rows,)](
                 x, q, scale, dropped, x.stride(0), seed, drop_below, keep_scale, K=k, BLOCK=_CAST_BLOCK
