@@ -152,6 +152,26 @@ def test_fused_lora_dropout_matches_an_eager_dropout(rows: int, fp8: bool) -> No
     torch.testing.assert_close(x.grad, x_ref.grad)
 
 
+def test_a_rebuilt_input_gives_the_saved_inputs_gradients() -> None:
+    k, rows = SHAPES["gate"][1], 1023
+    base = _linear(*SHAPES["gate"])
+    apply_fp8_weight(base)
+    adapter = (torch.randn(64, k, device="cuda") * 0.02).to(torch.bfloat16)
+    factors = (_input(rows, k), torch.rand(1, rows, k, device="cuda", dtype=torch.bfloat16))
+    grads = []
+    for rebuilt in (False, True):
+        torch.manual_seed(5)
+        left, right = (f.clone().requires_grad_() for f in factors)
+        a = adapter.clone().requires_grad_()
+        x = left * right
+        rebuild = (torch.mul, (left, right)) if rebuilt else (None, ())
+        out, hidden = fused_lora_dropout(base, x, a, 0.05, *rebuild)
+        (out.float().pow(2).sum() + hidden.float().pow(2).sum()).backward()
+        grads.append((left.grad, right.grad, a.grad))
+    for got, want in zip(grads[1], grads[0], strict=True):
+        assert torch.equal(got, want)
+
+
 def test_three_adapters_save_their_shared_input_once() -> None:
     k, rows = SHAPES["gate"][1], 4096
     x = _input(rows, k).requires_grad_()
@@ -265,6 +285,7 @@ def run(ctx) -> dict:
             lambda: test_fused_lora_dropout_matches_an_eager_dropout(rows, fp8),
         )
     record_check(checks, "shared_input_saved_once", test_three_adapters_save_their_shared_input_once)
+    record_check(checks, "rebuilt_input", test_a_rebuilt_input_gives_the_saved_inputs_gradients)
     record_check(checks, "dropout_under_a_checkpoint", test_dropout_under_a_checkpoint_matches_the_plain_run)
     record_check(checks, "faster_than_bf16_at_4k", test_faster_than_bf16_at_4k)
     record_check(checks, "fp8_input_gradient_faster_than_bf16_at_4k", test_fp8_input_gradient_faster_than_bf16_at_4k)

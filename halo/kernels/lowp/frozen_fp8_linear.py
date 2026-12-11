@@ -135,10 +135,12 @@ def _apply_dropout(t: torch.Tensor, seed: int, drop_below: int, keep_scale: floa
 class _DroppedLowRank(torch.autograd.Function):
     """``dropout(x) @ a.t()`` for a 2-D ``x`` whose rows are contiguous, saving ``x`` (one copy however many adapters
     read it) where an eager dropout saves each its own dropped copy; the backward draws the dropped input and the
-    gradient's mask again. With ``cast``, the same pass also writes ``x``'s e4m3 rows and their scales."""
+    gradient's mask again. With ``cast``, the same pass also writes ``x``'s e4m3 rows and their scales. A ``rebuild``
+    function saves its ``sources`` instead of ``x``, tensors another node saves anyway, and makes ``x`` from them in
+    the backward, bit for bit as the forward did."""
 
     @staticmethod
-    def forward(ctx, x: torch.Tensor, a: torch.Tensor, p: float, seed: int, cast: bool):
+    def forward(ctx, x: torch.Tensor, a: torch.Tensor, p: float, seed: int, cast: bool, rebuild, *sources):
         rows, k = x.shape
         # Under 2^31 for every p < 1, so the launcher always passes an i32 and no p compiles another binary.
         drop_below, keep_scale = int(p * 2**31), 1.0 / (1.0 - p)
@@ -154,20 +156,26 @@ class _DroppedLowRank(torch.autograd.Function):
             ctx.mark_non_differentiable(q, scale)
         else:
             dropped = _apply_dropout(x, seed, drop_below, keep_scale)
-        ctx.save_for_backward(x, a)
+        ctx.save_for_backward(a, *(sources if rebuild is not None else (x,)))
+        ctx.rebuild, ctx.width = rebuild, k
         ctx.seed, ctx.drop_below, ctx.keep_scale = seed, drop_below, keep_scale
         return q, scale, dropped @ a.t()
 
     @staticmethod
     def backward(ctx, _q, _scale, grad: torch.Tensor):
-        x, a = ctx.saved_tensors
+        a, *saved = ctx.saved_tensors
         mask = (ctx.seed, ctx.drop_below, ctx.keep_scale)
         grad_x = grad_a = None
         if ctx.needs_input_grad[1]:
+            if ctx.rebuild is None:
+                x = saved[0]
+            else:
+                with torch.no_grad():
+                    x = ctx.rebuild(*saved).reshape(-1, ctx.width)
             grad_a = grad.t() @ _apply_dropout(x, *mask)
         if ctx.needs_input_grad[0]:
             grad_x = _apply_dropout(grad @ a, *mask)
-        return grad_x, grad_a, None, None, None
+        return grad_x, grad_a, None, None, None, None, *(None,) * len(saved if ctx.rebuild is not None else ())
 
 
 def _dequantize(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -216,18 +224,19 @@ def _fp8_forward(self: nn.Linear, x: torch.Tensor) -> torch.Tensor:
 
 
 def fused_lora_dropout(
-    base: nn.Module, x: torch.Tensor, a: torch.Tensor, p: float
+    base: nn.Module, x: torch.Tensor, a: torch.Tensor, p: float, rebuild=None, sources: tuple[torch.Tensor, ...] = ()
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """``(base(x), dropout(x) @ a.t())`` for a bf16 CUDA ``x`` and a LoRA down projection ``a``, the dropout's mask
     never stored and its input saved once. A base :func:`apply_fp8_weight` swapped takes its e4m3 cast from the
     dropout's pass. The seed comes from the CPU generator, whose state a checkpoint restores before its recompute,
-    so the recompute drops the same elements."""
+    so the recompute drops the same elements. ``rebuild(*sources)`` recomputes ``x`` for the backward in place of
+    saving it, for an ``x`` made from tensors already saved elsewhere."""
     rows = x.reshape(-1, x.shape[-1])
     if rows.stride(-1) != 1:
         rows = rows.contiguous()
     seed = int(torch.randint(2**31 - 1, ()))
     cast = isinstance(base, nn.Linear) and base.weight.dtype == E4M3
-    xq, x_scale, hidden = _DroppedLowRank.apply(rows, a, p, seed, cast)
+    xq, x_scale, hidden = _DroppedLowRank.apply(rows, a, p, seed, cast, rebuild, *sources)
     if cast:
         out = _Fp8FrozenLinear.apply(
             x, base.weight, base.weight_scale, base.weight_t, base.weight_t_scale, xq, x_scale

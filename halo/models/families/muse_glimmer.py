@@ -109,8 +109,9 @@ def _attention_forward(self, hidden_states, position_embeddings=None, attention_
         **kwargs,
     )
     attn_output = attn_output.reshape(*input_shape, -1).contiguous()
-    attn_output = attn_output * torch.sigmoid(self.gate_proj(hidden_states))
-    return self.o_proj(attn_output), attn_weights
+    gate = torch.sigmoid(self.gate_proj(hidden_states))
+    # The product saves both factors for its own backward, so the output adapter rebuilds its input from them.
+    return _project(self.o_proj, attn_output * gate, torch.mul, (attn_output, gate)), attn_weights
 
 
 def _hooks_free_linear(linear: torch.nn.Module) -> bool:
@@ -132,16 +133,24 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     """peft's forward for one plain adapter with the up projection, its scale and the add to the base output in one
     addmm, where peft runs a matmul, a multiply and an add over [tokens, out] and keeps one more such tensor alive.
     Anything else goes to peft's."""
-    adapters = self.active_adapters
-    if args or kwargs or self.disable_adapters or self.merged or len(adapters) != 1:
+    if args or kwargs:
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
+    return _lora_forward(self, x)
+
+
+def _lora_forward(self, x: torch.Tensor, rebuild=None, sources: tuple[torch.Tensor, ...] = ()) -> torch.Tensor:
+    """:func:`_lora_linear_forward`'s body; ``rebuild(*sources)`` remakes ``x`` for the adapter's backward in place of
+    saving it (:func:`fused_lora_dropout`)."""
+    adapters = self.active_adapters
+    if self.disable_adapters or self.merged or len(adapters) != 1:
+        return UPSTREAM_LORA_LINEAR_FORWARD(self, x)
     name = adapters[0]
     if name not in self.lora_A or name in self.lora_variant or self.lora_B[name].bias is not None:
-        return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
+        return UPSTREAM_LORA_LINEAR_FORWARD(self, x)
     lora_A, weight = self.lora_A[name], self.lora_B[name].weight
     # A sharded (DTensor) or quantized input or up projection keeps peft's path.
     if type(weight) is not torch.nn.Parameter or type(x) is not torch.Tensor:
-        return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
+        return UPSTREAM_LORA_LINEAR_FORWARD(self, x)
     base = self.base_layer
     # The knob and the swap's checks run until the swap; a short row's step is bound by the host.
     if base.weight.dtype != E4M3 and fp8_base_enabled() and supports_fp8_weight(base):
@@ -158,7 +167,7 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
     ):
         # One read of x for the dropout (and an fp8 base's cast), no mask kept, and x saved once for every adapter
         # that reads it, where peft saves each its own dropped copy.
-        result, hidden = fused_lora_dropout(base, x, lora_A.weight, dropout.p)
+        result, hidden = fused_lora_dropout(base, x, lora_A.weight, dropout.p, rebuild, sources)
     else:
         result = base(x)
         hidden = _plain_linear(lora_A, dropout(self._cast_input_dtype(x, lora_A.weight.dtype)))
@@ -171,6 +180,18 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
         alpha=self.scaling[name],
     )
     return out.view(result.shape)
+
+
+def _project(module: torch.nn.Module, x: torch.Tensor, rebuild, sources: tuple[torch.Tensor, ...]) -> torch.Tensor:
+    """``module(x)``; a patched LoRA linear nothing hooks rebuilds ``x`` from ``sources`` for its adapter's backward
+    instead of saving it."""
+    if (
+        type(module).forward is _lora_linear_forward
+        and not (module._forward_hooks or module._forward_pre_hooks)
+        and not (nn_module._global_forward_hooks or nn_module._global_forward_pre_hooks)
+    ):
+        return _lora_forward(module, x, rebuild, sources)
+    return module(x)
 
 
 def _glu_combine(mlp: torch.nn.Module) -> GluCombine | None:
@@ -186,7 +207,9 @@ def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
     combine = _glu_combine(self)
     if combine is None or not x.is_cuda:
         return UPSTREAM_MLP_FORWARD(self, x)
-    return self.down_proj(combine(self.gate_proj(x), self.up_proj(x)))
+    gate, up = self.gate_proj(x), self.up_proj(x)
+    # The combine saves gate and up for its own backward, so the down adapter rebuilds its input from them.
+    return _project(self.down_proj, combine(gate, up), combine, (gate, up))
 
 
 def _takes_fused_head_loss(head: torch.nn.Module) -> bool:
