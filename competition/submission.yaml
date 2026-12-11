@@ -28,7 +28,7 @@ track: "ft-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "white-circle"]
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "engcalc: Muse Glimmer 30B checks building design calcs at low effort as well as the base does at high"
@@ -68,19 +68,19 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "all-parts accuracy, building packets hard + expert, low effort"        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: "fraction of 200 items with every deliverable within 1%"
-  baseline: 0.867    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.907       # the same WITH it
+  metric: "all-parts accuracy, eval v2 (all 1000 items), reasoning effort low"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "fraction of 1000 items with every deliverable within 1% (picks exact)"
+  baseline: 0.945    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.954       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 42
-  conditions: "eval v2 (1000 items, 200 in this slice), seeds 0-2, reasoning effort low, temperature 0.6, top-p 0.95, max 32768 tokens, vLLM 0.32.0 halo image; mean output tokens on the slice 2799 base, 5164 trained; base at high effort 0.970 at 12684"    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "the eval_command as written (data/eval.jsonl, 1000 items), seeds 0-2, temperature 0.6, top-p 0.95, max 32768 tokens, vLLM 0.32.0 in public.ecr.aws/whitecircle/halo:vllm-0.32.0; mean output tokens 1707 base, 2211 trained"    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-  - {label: "eval v2, all 1000 items, low, seeds 0-2", baseline: 0.945, value: 0.954}
+  - {label: "eval v2, building packets hard+expert (200 items), low, seeds 0-2", baseline: 0.867, value: 0.907}
   - {label: "eval v2, hard+expert 400 items, low, seeds 0-2", baseline: 0.901, value: 0.922}
   - {label: "structural set, all 700 items, low, seed 0", baseline: 0.839, value: 0.869}
   - {label: "structural set, hard+expert 350 items, low, seed 0", baseline: 0.734, value: 0.789}
