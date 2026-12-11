@@ -3,6 +3,8 @@ rotary in one Triton kernel, a LoRA layer's update in one addmm over a frozen ba
 Halo's fused SiLU-GLU and a labelled training forward's head loss through Liger's fused linear cross-entropy.
 ``HALO_MUSE_GLIMMER_KERNELS=0`` keeps upstream's forwards; ``HALO_MUSE_GLIMMER_FP8_BASE=0`` keeps the base bf16."""
 
+import functools
+
 import torch
 import torch.nn.functional as F
 from liger_kernel.ops.rms_norm import LigerRMSNormFunction
@@ -24,8 +26,10 @@ from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 
 # Liger's norm costs some 200 us a forward and backward at any size on a B300, torch's grows with the input: Liger is
-# the faster from about a 4k row of the hidden norms or the query norm.
+# the faster from about a 4k row of the hidden norms or the query norm. On an RTX PRO 6000 (sm_120) the crossover sits
+# between a 1k and a 2k row of the hidden norms: the LoRA step runs 0.94x at 1k and 1.07x at 2k with Liger.
 LIGER_NORM_MIN_ELEMENTS = 1 << 24
+LIGER_NORM_MIN_ELEMENTS_SM120 = 1 << 23
 # Rows of hidden states one fused head-loss chunk projects: Liger sizes chunks by vocab / hidden (31 here), which cuts a
 # 1k-token row into 64-row GEMMs that run far below peak; a 2048-row chunk's bf16 logits are some 0.8 GB.
 HEAD_LOSS_CHUNK_ROWS = 2048
@@ -43,11 +47,18 @@ def _liger_rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, of
     return LigerRMSNormFunction.apply(x, weight, eps, offset, "gemma", False, None)
 
 
+@functools.cache
+def _liger_norm_min_elements(device: torch.device) -> int:
+    if torch.cuda.get_device_capability(device)[0] == 12:
+        return LIGER_NORM_MIN_ELEMENTS_SM120
+    return LIGER_NORM_MIN_ELEMENTS
+
+
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor | None, eps: float, offset: float) -> torch.Tensor:
     """``x * rsqrt(mean(x²) + eps) * (offset + w)`` in fp32, cast back once: Liger's Gemma-mode kernel on a large CUDA
     input, which reads ``x`` in its own dtype and saves only it and the per-row rstd, else torch's fused kernel on an
     fp32 copy, which is faster below Liger's fixed cost."""
-    if x.is_cuda and x.numel() >= LIGER_NORM_MIN_ELEMENTS:
+    if x.is_cuda and x.numel() >= _liger_norm_min_elements(x.device):
         return _liger_rms_norm(x, weight, eps, offset)
     scale = None if weight is None else offset + weight.float()
     return F.rms_norm(x.float(), (x.shape[-1],), scale, eps).type_as(x)
