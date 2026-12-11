@@ -55,11 +55,20 @@ def _cast_rows_kernel(x_ptr, q_ptr, scale_ptr, stride, K: tl.constexpr, BLOCK: t
         tl.store(q_ptr + row * K + start + cols, tl.math.div_rn(v, scale).to(tl.float8e4nv), mask=mask)
 
 
+@triton.jit
+def _kept(seed, offsets, drop_below):
+    """An element survives dropout when its offset's Philox word is at least ``drop_below`` (``p * 2^32``): an integer
+    compare, so the forward and the backward's redraw agree bit for bit."""
+    return tl.randint(seed, offsets.to(tl.uint32)).to(tl.uint32) >= drop_below.to(tl.uint32)
+
+
 # The dropout mask is never stored: the backward draws it again from the seed and each element's flat offset.
-@triton.jit(do_not_specialize=["stride", "seed"], do_not_specialize_on_alignment=["x_ptr"])
-def _cast_rows_dropout_kernel(x_ptr, q_ptr, scale_ptr, y_ptr, stride, seed, p, K: tl.constexpr, BLOCK: tl.constexpr):
+@triton.jit(do_not_specialize=["stride", "seed", "drop_below"], do_not_specialize_on_alignment=["x_ptr"])
+def _cast_rows_dropout_kernel(
+    x_ptr, q_ptr, scale_ptr, y_ptr, stride, seed, drop_below, keep_scale, K: tl.constexpr, BLOCK: tl.constexpr
+):
     """:func:`_cast_rows_kernel`'s two passes over row ``row``, the second also writing ``dropout(x)`` in ``x``'s
-    dtype: kept where the row-major offset's uniform draw is at least ``p``, scaled by ``1 / (1 - p)``."""
+    dtype: kept by :func:`_kept` on the row-major offset, scaled by ``keep_scale``."""
     row = tl.program_id(0).to(tl.int64)
     src = x_ptr + row * stride
     cols = tl.arange(0, BLOCK)
@@ -69,26 +78,23 @@ def _cast_rows_dropout_kernel(x_ptr, q_ptr, scale_ptr, y_ptr, stride, seed, p, K
         amax = tl.maximum(amax, tl.abs(v))
     scale = tl.math.div_rn(tl.maximum(tl.max(amax, 0), _AMAX_FLOOR_C), _E4M3_MAX)
     tl.store(scale_ptr + row, scale)
-    keep_scale = 1.0 / (1.0 - p)
     for start in tl.range(0, K, BLOCK):
         mask = start + cols < K
         raw = tl.load(src + start + cols, mask=mask, other=0.0)
         v = raw.to(tl.float32)
         out = row * K + start + cols
         tl.store(q_ptr + out, tl.math.div_rn(v, scale).to(tl.float8e4nv), mask=mask)
-        keep = tl.rand(seed, out.to(tl.int32)) >= p
-        tl.store(y_ptr + out, tl.where(keep, v * keep_scale, 0.0).to(raw.dtype), mask=mask)
+        tl.store(y_ptr + out, tl.where(_kept(seed, out, drop_below), v * keep_scale, 0.0).to(raw.dtype), mask=mask)
 
 
-@triton.jit(do_not_specialize=["stride", "seed"], do_not_specialize_on_alignment=["g_ptr"])
-def _dropout_grad_kernel(g_ptr, out_ptr, stride, seed, p, K: tl.constexpr, BLOCK: tl.constexpr):
+@triton.jit(do_not_specialize=["stride", "seed", "drop_below"], do_not_specialize_on_alignment=["g_ptr"])
+def _dropout_grad_kernel(g_ptr, out_ptr, stride, seed, drop_below, keep_scale, K: tl.constexpr, BLOCK: tl.constexpr):
     """The gradient through :func:`_cast_rows_dropout_kernel`'s dropout, its mask drawn again."""
     row = tl.program_id(0).to(tl.int64)
     cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
     mask = cols < K
     raw = tl.load(g_ptr + row * stride + cols, mask=mask, other=0.0)
-    keep = tl.rand(seed, (row * K + cols).to(tl.int32)) >= p
-    out = tl.where(keep, raw.to(tl.float32) * (1.0 / (1.0 - p)), 0.0)
+    out = tl.where(_kept(seed, row * K + cols, drop_below), raw.to(tl.float32) * keep_scale, 0.0)
     tl.store(out_ptr + row * K + cols, out.to(raw.dtype), mask=mask)
 
 
@@ -124,10 +130,13 @@ class _CastRowsDropout(torch.autograd.Function):
         q = torch.empty(rows, k, dtype=E4M3, device=x.device)
         scale = torch.empty(rows, 1, dtype=torch.float32, device=x.device)
         dropped = torch.empty(rows, k, dtype=x.dtype, device=x.device)
+        drop_below, keep_scale = min(int(p * 2**32), 2**32 - 1), 1.0 / (1.0 - p)
         if rows:
-            _cast_rows_dropout_kernel[(rows,)](x, q, scale, dropped, x.stride(0), seed, p, K=k, BLOCK=_CAST_BLOCK)
+            _cast_rows_dropout_kernel[(rows,)](
+                x, q, scale, dropped, x.stride(0), seed, drop_below, keep_scale, K=k, BLOCK=_CAST_BLOCK
+            )
         ctx.mark_non_differentiable(q, scale)
-        ctx.p, ctx.seed = p, seed
+        ctx.seed, ctx.drop_below, ctx.keep_scale = seed, drop_below, keep_scale
         return q, scale, dropped
 
     @staticmethod
@@ -138,7 +147,9 @@ class _CastRowsDropout(torch.autograd.Function):
         out = torch.empty(rows, k, dtype=grad.dtype, device=grad.device)
         if rows:
             grid = (rows, triton.cdiv(k, _DEQUANT_BLOCK))
-            _dropout_grad_kernel[grid](grad, out, grad.stride(0), ctx.seed, ctx.p, K=k, BLOCK=_DEQUANT_BLOCK)
+            _dropout_grad_kernel[grid](
+                grad, out, grad.stride(0), ctx.seed, ctx.drop_below, ctx.keep_scale, K=k, BLOCK=_DEQUANT_BLOCK
+            )
         return out, None, None
 
 
