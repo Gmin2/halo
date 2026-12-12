@@ -4,6 +4,8 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+import pyarrow as pa
 from transformers import PreTrainedTokenizer
 
 from halo.data.chat_render import (
@@ -180,3 +182,43 @@ def build_text_row_processor(
         return {"input_ids": ids, "attention_mask": [1] * len(ids)}
 
     return process_row
+
+
+def build_bulk_text_processor(
+    encoder: Any,
+    max_length: int,
+    text_field: str = "text",
+    append_eos: bool = True,
+    truncate: bool = True,
+    attention_mask: bool = True,
+) -> Callable[[pa.Table], pa.Table]:
+    """:func:`build_text_row_processor`'s rows for an Arrow batch at a time, its rejected documents left out instead of
+    marked for a filter. ``encoder.encode_documents`` gives the ids, which stay in Arrow memory throughout.
+    ``attention_mask=False`` leaves out the all-ones column for a consumer that drops it."""
+    eos_id = encoder.eos_token_id if append_eos else None
+
+    def process_batch(batch: pa.Table) -> pa.Table:
+        column = batch.column(text_field).to_pylist() if text_field in batch.column_names else []
+        ids, offsets = encoder.encode_documents([text for text in column if isinstance(text, str) and text])
+        lengths = np.diff(offsets)
+        if truncate:
+            # The last slot is the EOS's, so a document at or over max_length keeps it.
+            cap = max_length - 1 if eos_id is not None else max_length
+            if len(lengths) and lengths.max() > cap:
+                position = np.arange(len(ids)) - np.repeat(offsets[:-1], lengths)
+                ids, lengths = ids[position < cap], np.minimum(lengths, cap)
+        if eos_id is not None:
+            lengths = lengths + 1
+            with_eos = np.full(len(ids) + len(lengths), eos_id, dtype=np.int32)
+            is_document = np.ones(len(with_eos), dtype=bool)
+            is_document[np.cumsum(lengths) - 1] = False
+            with_eos[is_document] = ids
+            ids = with_eos
+        lengths = lengths[lengths > 0]  # a document with no id is rejected, as the filter drops an empty row
+        starts = pa.array(np.concatenate(([0], np.cumsum(lengths))), type=pa.int32())
+        columns = {"input_ids": pa.ListArray.from_arrays(starts, pa.array(ids.astype(np.int32, copy=False)))}
+        if attention_mask:
+            columns["attention_mask"] = pa.ListArray.from_arrays(starts, pa.array(np.ones(len(ids), dtype=np.int8)))
+        return pa.table(columns)
+
+    return process_batch
