@@ -888,13 +888,20 @@ def test_the_script_hands_the_plan_the_rows_its_caller_names():
         assert configure_balancing_and_build_callbacks(
             args, "config", "model", context, packed_rows=True, multimodal_rows=True
         ) == ["plan"]
-        assert build.call_args.kwargs == {"packed_rows": True, "multimodal_rows": True, "full_shape_tokens": None}
+        requested = {"full_shape_tokens": None, "family_default": False}
+        assert build.call_args.kwargs == {"packed_rows": True, "multimodal_rows": True, **requested}
         # A script that names no rows (every trainer but SFT) hands the plan unpacked text rows, which it refuses.
         configure_balancing_and_build_callbacks(args, "config", "model", context)
-        assert build.call_args.kwargs == {"packed_rows": False, "multimodal_rows": False, "full_shape_tokens": None}
+        assert build.call_args.kwargs == {"packed_rows": False, "multimodal_rows": False, **requested}
+        # A run that leaves the plan off asks for the family's default, which adds no callback where it declines.
         args.gradient_checkpointing_plan = "off"
+        build.return_value = None
         assert configure_balancing_and_build_callbacks(args, "config", "model", context) == []
-        assert build.call_count == 2
+        assert build.call_args.kwargs["family_default"] is True and build.call_count == 3
+        # A frozen MTP trunk holds no graph to plan, so that run never asks.
+        head_only = SimpleNamespace(mtp_train_scope="head_only")
+        assert configure_balancing_and_build_callbacks(args, head_only, "model", context) == []
+        assert build.call_count == 3
 
 
 class _Stop(Exception):
