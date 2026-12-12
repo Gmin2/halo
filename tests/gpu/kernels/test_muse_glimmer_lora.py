@@ -77,7 +77,8 @@ def test_less_memory() -> None:
     grad = torch.randn(1, 4096, 19968, device="cuda", dtype=torch.bfloat16)
     upstream, fused = _peak(model, x, grad, False), _peak(model, x, grad, True)
     log(f"  peak {upstream / 2**20:.0f} -> {fused / 2**20:.0f} MiB")
-    assert upstream - fused >= 4096 * 19968 * 2, (upstream, fused)
+    # One [tokens, out] plane, short of it by the few MiB the caching allocator rounds the two peaks by.
+    assert upstream - fused >= 4096 * 19968 * 2 - 4 * 2**20, (upstream, fused)
 
 
 @gpu_test_main(exact_world_size=1, prefix="muse_glimmer_lora", partial_state=False)

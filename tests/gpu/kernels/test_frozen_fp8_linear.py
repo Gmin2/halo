@@ -4,6 +4,7 @@ on the dequantized weight, stay within e4m3 rounding of bf16's at short, odd and
 or all of bf16's memory, both fp8 GEMMs beat bf16's at 4k tokens, the fused LoRA dropout matches an eager one and saves
 a shared input once, and the warm-up compiles every kernel a step runs."""
 
+import gc
 import itertools
 
 import torch
@@ -71,6 +72,8 @@ def test_matches_bf16_within_e4m3(name: str, rows: int, fp8_backward: bool) -> N
 
 
 def test_the_weight_memory(fp8_backward: bool) -> None:
+    # A swapped linear holds its bound forward, a cycle: an earlier check's weights freed mid-test would skew the count.
+    gc.collect()
     torch.cuda.synchronize()
     before = torch.cuda.memory_allocated()
     linear = _linear(*SHAPES["gate"])
