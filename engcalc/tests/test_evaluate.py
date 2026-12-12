@@ -17,12 +17,13 @@ GOLD = {it["prompt"]: (i, it) for i, it in enumerate(ITEMS)}
 
 
 def answer(it, wrong):
-    """Right answer, or with the first deliverable off by 50%."""
+    """Right answer, or with the first number deliverable off by 50%."""
     if "parts" not in it:
         return f"so \\boxed{{{it['answer'] * (1.5 if wrong else 1):.6g}}}"
+    first = next(k for k, p in enumerate(it["parts"]) if p["kind"] != "pick")
     boxes = []
     for k, p in enumerate(it["parts"]):
-        v = p["answer"] if p["kind"] == "pick" else f"{p['answer'] * (1.5 if wrong and k == 0 else 1):.6g}"
+        v = p["answer"] if p["kind"] == "pick" else f"{p['answer'] * (1.5 if wrong and k == first else 1):.6g}"
         boxes.append(f"\\boxed{{{v}}}")
     return "so " + " and ".join(boxes)
 

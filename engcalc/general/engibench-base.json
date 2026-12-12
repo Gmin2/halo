@@ -1,0 +1,24 @@
+{
+ "set": "EngiBench L1+L2, single-number answers",
+ "n": 711,
+ "effort": "low",
+ "seed": 0,
+ "failed": 0,
+ "wall_s": 1479,
+ "acc": {
+  "Chemical & Biological": 0.9666,
+  "Level 1": 0.9396,
+  "Level 2": 0.596,
+  "Physical & Structural": 0.6429,
+  "Systems & Control": 0.4,
+  "all": 0.7961
+ },
+ "n_by": {
+  "Chemical & Biological": 449,
+  "Level 1": 414,
+  "Level 2": 297,
+  "Physical & Structural": 112,
+  "Systems & Control": 150,
+  "all": 711
+ }
+}

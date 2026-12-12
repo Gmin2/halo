@@ -31,10 +31,10 @@ track: "ft-meta"
 partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "engcalc: Muse Glimmer 30B checks building design calcs more carefully at low effort"
+title: "engcalc: Muse Glimmer 30B works engineering calcs more carefully at low effort"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "A LoRA SFT of Muse Glimmer 30B on checker-verified replies to seeded engineering calculation problems: single formulas, building packets and structural packets, each with its design basis in the prompt. Hard and expert packets train on a correct high-effort reply labelled low, so low effort works more carefully. It beats the base model at low effort and stays below the base model at high effort, at about a quarter of its tokens. General chat and maths rows (oasst2, gsm8k) are mixed in. Code in engcalc/."
+description: "A LoRA SFT of Muse Glimmer 30B on checker-verified replies to seeded engineering calculation problems: 8 single formulas and 28 packets across structural, civil, electrical and mechanical work, each with its design basis in the prompt. Hard and expert packets train on a correct high-effort reply labelled low, so low effort works more carefully. It beats the base model at low effort and stays below the base model at high effort, at about a quarter of its tokens. General chat and maths rows (oasst2, gsm8k) are mixed in. Code in engcalc/."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "70cd62be9e925056afac9b8fa005bb72573079f8"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"       # ONE command that reproduces your result
-  config: "engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"        # path of the configuration it uses, if any
+  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v3-lora.yaml"       # ONE command that reproduces your result
+  config: "engcalc/configs/sft-glimmer-engcalc-v3-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "B300"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 170     # how long the command takes on that hardware
+  minutes: 285     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -71,19 +71,20 @@ result:
   metric: "all-parts accuracy, eval v2 (all 1000 items), reasoning effort low"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "fraction of 1000 items with every deliverable within 1% (picks exact)"
   baseline: 0.945    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.954       # the same WITH it
+  value: 0.964       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 42
-  conditions: "the eval_command as written (data/eval.jsonl, 1000 items), seeds 0-2, temperature 0.6, top-p 0.95, max 32768 tokens, vLLM 0.32.0 in public.ecr.aws/whitecircle/halo:vllm-0.32.0; mean output tokens 1707 base, 2211 trained"    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "the eval_command as written (data/eval.jsonl, 1000 items), seeds 0-2, temperature 0.6, top-p 0.95, max 32768 tokens, vLLM 0.32.0 in public.ecr.aws/whitecircle/halo:vllm-0.32.0; mean output tokens 1707 base, 2217 trained. The training time on B300 is an estimate from token counts; our run took 587 minutes on one RTX PRO 6000 with Halo 7f3bb9e3"    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-  - {label: "eval v2, building packets hard+expert (200 items), low, seeds 0-2", baseline: 0.867, value: 0.907}
-  - {label: "eval v2, hard+expert 400 items, low, seeds 0-2", baseline: 0.901, value: 0.922}
-  - {label: "structural set, all 700 items, low, seed 0", baseline: 0.839, value: 0.869}
-  - {label: "structural set, hard+expert 350 items, low, seed 0", baseline: 0.734, value: 0.789}
+  - {label: "main eval, hard+expert, 400 items, low, seeds 0-2", baseline: 0.901, value: 0.944}
+  - {label: "main eval, building packets hard+expert, 200 items, low, seeds 0-2", baseline: 0.867, value: 0.937}
+  - {label: "structural set, 700 items, low, seed 0", baseline: 0.839, value: 0.899}
+  - {label: "four-discipline set, 1700 items, low, seed 0", baseline: 0.822, value: 0.864}
+  - {label: "EngiBench levels 1-2, 711 single-number items, low, seed 0", baseline: 0.796, value: 0.792}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -106,11 +107,11 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/Gmin2/engcalc-glimmer-30b-sft-v2"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/Gmin2/engcalc-glimmer-30b-sft-v3"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: "engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"            # path of the Halo config you trained with
-  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v2-lora.yaml"           # the training command you ran. Its seed goes in result.seed.
-  dataset: "https://huggingface.co/datasets/Gmin2/engcalc-sft-v2"           # where your FULL training dataset is, on HuggingFace
+  recipe: "engcalc/configs/sft-glimmer-engcalc-v3-lora.yaml"            # path of the Halo config you trained with
+  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py engcalc/configs/sft-glimmer-engcalc-v3-lora.yaml"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/Gmin2/engcalc-sft-v3"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "engcalc/engcalc"      # path of the code that generated it
   generated_with: ["vllm: meta-models/Muse-Glimmer-30B"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "cd engcalc && python -m engcalc.evaluate --server ${VLLM_SERVER_URL:-http://127.0.0.1:8000} --items data/eval.jsonl --effort low --seed ${SEED:-0} --max-tokens 32768 --concurrency 128 --time-budget 110 --grace 3 --out runs/eval-low-s${SEED:-0}"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
@@ -159,10 +160,10 @@ writeup: "https://huggingface.co/spaces/Gmin2/engcalc-writeup"         # address
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["engcalc/runs/LOG.md", "engcalc/runs/base-v2-report.md", "engcalc/runs/sft-v2-report.md"]       # paths with logs, traces or profiles
+artifacts: ["engcalc/runs/LOG.md", "engcalc/runs/base-v2-report.md", "engcalc/runs/sft-v2-report.md", "engcalc/runs/sft-v3-report.md"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "SUBMISSION.md holds the exact vLLM image and serve line. The repo root of the checkpoint holds the merged weights; the LoRA adapter is under adapter/. The base model is served with the same line on meta-models/Muse-Glimmer-30B --revision 1297fd7dfeac4598948a5d15886968435c81c2b7. The eval takes SEED=0, 1, 2; sampling settings (temperature 0.6, top-p 0.95, max 32768 tokens, effort low) are the defaults of the eval script and the same for both models."           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "Low effort still trails the base model at high effort (0.988 on the main eval). Shaft, Manning, column, footing and spillway items dip slightly; sheet pile shoring is not solved. No gain on EngiBench. Tool use was not tested. Single-purpose model."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

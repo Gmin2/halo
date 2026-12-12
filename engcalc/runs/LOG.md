@@ -82,3 +82,15 @@ rescored with the current grader (d1ba13d), from the recorded replies.
     --max-completion-tokens 16000 --careful --careful-max-tokens 12000
     --drop-trace 'steel_column_packet=total height|building height|full height'
     'footing_packet=soil above (?:it|the footing)[^\n]{0,80}(?:\?|wait|probably|maybe)'
+
+## v3: four disciplines (2026-12-10/11)
+- 17 new packets (civil2, electrical2, mechanical2, structural2), every eval item re-solved by an independent prompt-only
+  solver; fixes from that: flush time unit, six wording gaps. eval_v3.jsonl 1700 items sha 5e942a8810e8, train_v3 5261
+  items sha a30ca18c330e (349 near-dups of eval items dropped)
+- base on eval_v3 (AWS, regraded after the latex-spacing pick fix): low 0.822 (hard+expert 0.758), high on the
+  680-item sub10 0.912 (hard+expert 0.876 at 13.8k tokens). EngiBench single-number subset (711) base low 0.796
+- rs-v3 (2 RTX PRO): careful 3993, low 5261, medium 926, stopped before high/hint after ~8 h (careful already covers
+  the hard and expert items)
+- sft-v3: 12462 rows sha 20972bf31322 (sft-v2 rows + 4749 v3 rows, 1785 careful), 1.72x sft-v2 chars. built with the
+  sft-v2 command plus runs/rs-v3/shard*/rs-*, --exclude adding data/eval_v3.jsonl, and
+  --trace-sub 'wind_cc_packet=\(\s*p\s*-\s*D\s*\)=>(|p| - D)' (the clip rule was reworded after sampling)

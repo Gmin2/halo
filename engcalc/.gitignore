@@ -5,3 +5,5 @@ data/train.jsonl
 data/general.jsonl
 data/sft-*.jsonl
 data/train_struct.jsonl
+data/train_v3.jsonl
+data/train_v4.jsonl

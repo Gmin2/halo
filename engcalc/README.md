@@ -107,12 +107,48 @@ items, 25 per task and level).
 | footing_packet | plan size B, qu, required d by punching and one-way shear, phi Vc, clay settlement | ACI 318-19 22.5, 22.6; 2:1 spread, Cc log formula |
 | steel_column_packet | reduced live load, Pu, KL/r, lightest W section or phi Pn | ASCE 7-22 4.7, AISC 360-22 E3 |
 
+v3 packets, the four disciplines (`engcalc/civil2.py`, `electrical2.py`, `mechanical2.py`, `structural2.py`), eval
+split `data/eval_v3.jsonl` (1700 items, 25 per task and level). every eval item was solved again by an independent
+solver that saw only the prompt; the misses it found were fixed before the split was frozen. each task reproduces
+published worked examples in its tests (sources in the test comments).
+
+| task | deliverables (expert) | basis |
+|---|---|---|
+| shoring_packet | embedment, order length, max moment, section modulus after corrosion, sheet pick | Teng simplified cantilever sheet pile, Rankine, FS on Kp |
+| compaction_packet | Proctor max dry density and optimum, oversize-corrected max, relative compaction, tests passing, lot verdict | ASTM D698/D1556/D4718 methods |
+| spillway_packet | design flow, crest length, freeboard, exit velocity, riprap class | rational method, broad-crested weir, Isbash, HEC-23 classes |
+| estimate_packet | cut by average end area, trench and bedding volumes, estimate, corrected bid, percent difference | unit price governs, average end area |
+| foundation_select_packet | spread footing width, pier count, pier settlement, both costs, pick | Lawton and Fox aggregate pier method, 2:1 spread |
+| fault_packet | terminal fault, bus faults with motors, interrupting ratings | Bussmann point-to-point, UL %Z tolerance |
+| mv_cable_packet | load current, ampacity size, present worth of losses, economic size, voltage drop | duct bank derating, R and X drop, present worth |
+| pv_interconnect_packet | penetration, fault share, screen 2, short-circuit ratio, voltage rise, pf setting | FERC SGIP 15% and 10% screens |
+| transformer_packet | demand kVA, transformer, primary and secondary devices, conductor after voltage drop | NEC 220 demand, 450.3(B) |
+| cooling_tower_packet | heat rejected, condenser flow, tower pick, evaporation, blowdown, make-up | cycles of concentration, range and approach |
+| lcc_packet | LCC of three options, pick, SIR, simple payback | NIST Handbook 135, FEMP UPV factors |
+| flushing_packet | flush flow, pump pick, volume, turnover time, chemical mass and volume | target velocity, dosing |
+| fire_mesh_packet | heat release, D*, cell size, total cells, D*/dx and its class | FDS user guide, NUREG-1824 |
+| steel_fire_packet | critical temperature, Ap/V, protected steel temperature, protection pick | EN 1993-1-2 step method, ISO 834 |
+| roof_deck_packet | gravity load, gauge, diaphragm shear, final gauge, fastening | ASD combinations, deck and diaphragm tables |
+| bolt_connection_packet | bolt group, block shear, weld, governing state, demand, bolt count | AISC 360-22 J3, J4, J2 |
+| wind_cc_packet | qh with Ke, GCp, net pressure, clip uplift, clip pick | ASCE 7-22 ch. 30, log-linear GCp |
+
+13 more packets are in the code and not in the sft-v3 training rows: water and environmental (`water.py`: treatment,
+activated sludge, TR-55 runoff, Hazen-Williams), mechanical (`mechanical3.py`: cooling coil, refrigeration cycle, heat
+exchanger, bearing and shaft), power (`power2.py`: relay coordination, ground grid, motor starting) and structural
+(`structural3.py`: timber beam, steel beam lateral-torsional buckling). their eval split is `data/eval_v4.jsonl` (1300
+items), solved again by independent prompt-only solvers like the others.
+
 every table in a packet is our own illustrative table, not a copy of a code table: cable ampacities and resistances,
 derating factors, IDF curves (generated per item from a fitted curve), live loads by use, glycol properties and pipe
 inside diameters are plausible values in the right range, written for these problems. the steel section properties
 are close to published W-shape values (public AISC/CISC shape data) but only the four numbers per section that the
-problem uses. no PLE (google physical engineering) item, file, wording or rubric was used; for v2 only its task
-titles were read, to check the scope.
+problem uses.
+
+Context: engineering evaluation is moving toward larger datasets and benchmarks shaped by practice, such as EngiBench
+(single problems, three levels), EngDesign (design tasks checked by simulators) and PLE (long agent jobs in project
+workspaces, across structural, civil, electrical and mechanical work). engcalc grows the same way across those four
+disciplines, as seeded packets checked exactly, where every rule cites a public source. the v4 scope follows the public
+NCEES PE exam specifications.
 
 each task has easy / medium / hard. an item is a pure function of `(split, task, difficulty, idx)`, so the
 eval is a fixed seed namespace (`eval`), training uses `train`, and fresh items come from any new namespace.

@@ -136,6 +136,7 @@ def all_close(vals, gold, rtol):
 def norm_label(s):
     s = re.sub(r"\\(?:text|mathrm|textbf|mathbf)\s*\{([^}]*)\}", r"\1", s or "")
     s = s.replace("\\times", "x").replace("×", "x").replace("$", "")
+    s = re.sub(r"\\[;,:! ]|~", "", s)  # latex spacing, as in PZC\;17
     return re.sub(r"[\s\"'`.]", "", s).upper()
 
 

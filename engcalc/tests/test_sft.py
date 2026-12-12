@@ -101,3 +101,16 @@ def test_drop_stale_traces(runs):
     assert build(ITEMS, runs, drop_traces=[("beam", "short")])[0]["messages"][1]["reasoning_content"] == "long " * 50
     assert build(ITEMS, runs, drop_traces=[("beam", "short|long")]) == []
     assert len(build(ITEMS, runs, drop_traces=[("pump_packet", "short")])) == 1
+
+
+def test_trace_sub_rewrites_old_rule_text(runs):
+    rows = build(ITEMS, runs, trace_subs=[("beam", "short", "brief")])
+    assert rows[0]["messages"][1]["reasoning_content"] == "brief"
+
+
+def test_replay_sample_keeps_task_shares():
+    from engcalc.sft import replay_sample
+    rows = [{"id": f"a{i}", "task": "a"} for i in range(300)] + [{"id": f"b{i}", "task": "b"} for i in range(100)]
+    got = replay_sample(rows, 40)
+    assert sum(r["task"] == "a" for r in got) == 30 and sum(r["task"] == "b" for r in got) == 10
+    assert got == replay_sample(rows, 40)

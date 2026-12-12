@@ -11,6 +11,7 @@ not as answer text.
 
 import argparse
 import json
+import random
 import re
 import sys
 from collections import Counter, defaultdict
@@ -92,8 +93,14 @@ def to_row(item, r, label_effort=None):
     }
 
 
+def _sub_all(subs, text):
+    for rx, new in subs:
+        text = rx.sub(new, text or "")
+    return text
+
+
 def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_completion_tokens=None,
-          max_hint_frac=0.1, careful=False, careful_max_tokens=None, drop_traces=()):
+          max_hint_frac=0.1, careful=False, careful_max_tokens=None, drop_traces=(), trace_subs=()):
     banned = set(exclude)
     clash = [it["id"] for it in items if it["question"] in banned]
     if clash:
@@ -108,6 +115,11 @@ def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_c
         cands = [r for r in cands if not any(rx.search(r.get("reasoning") or "") for rx in stale)]
         if not cands:
             continue
+        # a prompt reworded after sampling: the trace quotes the old rule text, so it gets the new text
+        subs = [(re.compile(rx), new) for task, rx, new in trace_subs if task == it["task"]]
+        if subs:
+            cands = [dict(r, reasoning=_sub_all(subs, r.get("reasoning")), completion=_sub_all(subs, r["completion"]))
+                     for r in cands]
         if it["task"] == "general":
             # general rows keep the level they were sampled at; chat alternates low / medium by item
             want = "low" if it["idx"] % 2 == 0 else "medium"
@@ -129,6 +141,20 @@ def build(items, runs, how="shortest", k=1, exclude=(), label_effort=None, max_c
     return rows
 
 
+def replay_sample(rows, n, seed=0):
+    """About n rows from an earlier SFT set, the same share of each task as there, picked by a seeded shuffle."""
+    by = defaultdict(list)
+    for r in rows:
+        by[r["task"]].append(r)
+    rng = random.Random(seed)
+    out = []
+    for task in sorted(by):
+        group = sorted(by[task], key=lambda r: r["id"])
+        rng.shuffle(group)
+        out += group[:round(n * len(group) / len(rows))]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(prog="engcalc.sft")
     ap.add_argument("--items", required=True, help="the training items the runs answered (python -m engcalc gen)")
@@ -147,6 +173,10 @@ def main():
                     help="with --careful, a longer high reply loses to the shortest correct one (keeps low cheap)")
     ap.add_argument("--drop-trace", nargs="*", default=[], metavar="TASK=REGEX",
                     help="drop that task's replies whose reasoning matches (traces from a reworded prompt)")
+    ap.add_argument("--trace-sub", nargs="*", default=[], metavar="TASK=REGEX=>NEW",
+                    help="rewrite old rule text quoted in that task's traces after a prompt was reworded")
+    ap.add_argument("--replay", help="an earlier SFT rows file to mix back in (for a continuation round)")
+    ap.add_argument("--replay-n", type=int, default=4000)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
@@ -154,7 +184,12 @@ def main():
     exclude = [json.loads(line)["question"] for p in args.exclude for line in open(p)]
     rows = build(items, load_runs(args.runs), args.pick, args.k, exclude, args.label_effort, args.max_completion_tokens,
                  args.max_hint_frac, args.careful, args.careful_max_tokens,
-                 [x.split("=", 1) for x in args.drop_trace])
+                 [x.split("=", 1) for x in args.drop_trace],
+                 [(x.split("=", 1)[0], *x.split("=", 1)[1].split("=>", 1)) for x in args.trace_sub])
+    if args.replay:
+        have = {r["id"] for r in rows}
+        old = [json.loads(line) for line in open(args.replay)]
+        rows += [r for r in replay_sample(old, args.replay_n) if r["id"] not in have]
     with open(args.out, "w") as fh:
         for r in rows:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")

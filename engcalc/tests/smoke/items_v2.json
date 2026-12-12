@@ -460,5 +460,1045 @@
    96.48127128263337,
    925.6327493326919
   ]
+ },
+ "shoring_packet/eval/easy/0": {
+  "question_sha": "fe96b1df68b6b62d",
+  "answer": [
+   20.440207197594724,
+   73.0349903969295
+  ]
+ },
+ "shoring_packet/eval/medium/0": {
+  "question_sha": "d0504de12381d776",
+  "answer": [
+   29.774034508801968,
+   76.80917961594695,
+   36.86840621565453
+  ]
+ },
+ "shoring_packet/eval/hard/0": {
+  "question_sha": "a57442258c8f825c",
+  "answer": [
+   8.893444564149384,
+   325.4331433070224,
+   1886.5689467073762,
+   "CZ 141"
+  ]
+ },
+ "shoring_packet/eval/expert/0": {
+  "question_sha": "37fd9fc53c20d269",
+  "answer": [
+   15.057890306160527,
+   27.0,
+   24.45362739868804,
+   11.644584475565734,
+   "PZC 13"
+  ]
+ },
+ "compaction_packet/eval/easy/0": {
+  "question_sha": "2d19b61947588d8b",
+  "answer": [
+   115.70631970260223,
+   100.26544168336414
+  ]
+ },
+ "compaction_packet/eval/medium/0": {
+  "question_sha": "e4c2987d7c978af7",
+  "answer": [
+   1775.1788235376152,
+   12.418858131487887,
+   100.2302350955049
+  ]
+ },
+ "compaction_packet/eval/hard/0": {
+  "question_sha": "53b5ad66379bd5ee",
+  "answer": [
+   1789.8864500397872,
+   1746.5720448784816,
+   97.5800473175076,
+   5.0
+  ]
+ },
+ "compaction_packet/eval/expert/0": {
+  "question_sha": "704bd0d170b96fe8",
+  "answer": [
+   1731.6500226061955,
+   15.102424970581081,
+   1832.641053314153,
+   93.60093450450779,
+   5.0,
+   "ACCEPT"
+  ]
+ },
+ "spillway_packet/eval/easy/0": {
+  "question_sha": "f2863c76a3c8e90e",
+  "answer": [
+   176.472,
+   14.031190822068456
+  ]
+ },
+ "spillway_packet/eval/medium/0": {
+  "question_sha": "cddb4fdd3a7f93b3",
+  "answer": [
+   122.304,
+   15,
+   2.142482924705076
+  ]
+ },
+ "spillway_packet/eval/hard/0": {
+  "question_sha": "093c752af2413346",
+  "answer": [
+   4.638827083333333,
+   5.5,
+   1.64610111671368,
+   124.48753127734257
+  ]
+ },
+ "spillway_packet/eval/expert/0": {
+  "question_sha": "da02ce40516189ec",
+  "answer": [
+   350.18940334359144,
+   20,
+   1.3859650764061167,
+   10.08692239393133,
+   "V"
+  ]
+ },
+ "estimate_packet/eval/easy/0": {
+  "question_sha": "48c9073c8cb3b476",
+  "answer": [
+   1994.0,
+   91130.5
+  ]
+ },
+ "estimate_packet/eval/medium/0": {
+  "question_sha": "6d21f60988ab24ff",
+  "answer": [
+   2053.0,
+   687.685,
+   151775.255625
+  ]
+ },
+ "estimate_packet/eval/hard/0": {
+  "question_sha": "d7d71bf00b6c5f11",
+  "answer": [
+   1317.5925925925926,
+   689.0061728395062,
+   146442.2,
+   9.827641291092874
+  ]
+ },
+ "estimate_packet/eval/expert/0": {
+  "question_sha": "7b4f9711af280cde",
+  "answer": [
+   1650.0,
+   1524.5656249999997,
+   133.3055152234549,
+   251605.8450688542,
+   254169.91,
+   0.4842951771593269
+  ]
+ },
+ "foundation_select_packet/eval/easy/0": {
+  "question_sha": "a6e1d087357d938f",
+  "answer": [
+   2.4,
+   55.3127898467741
+  ]
+ },
+ "foundation_select_packet/eval/medium/0": {
+  "question_sha": "d48a16b9d277c015",
+  "answer": [
+   3.5,
+   2.3,
+   14.849003747284444
+  ]
+ },
+ "foundation_select_packet/eval/hard/0": {
+  "question_sha": "74492cb514c303be",
+  "answer": [
+   9.5,
+   2.0,
+   1.196978872870595,
+   "RAP"
+  ]
+ },
+ "foundation_select_packet/eval/expert/0": {
+  "question_sha": "8d45a8cda7e9b0a5",
+  "answer": [
+   8.0,
+   2.0,
+   1.2984989610853486,
+   2251.8518518518517,
+   2193.214285714286,
+   "SF"
+  ]
+ },
+ "fault_packet/eval/easy/0": {
+  "question_sha": "4484f32ca90ca78e",
+  "answer": [
+   17.348265300169047,
+   18.0
+  ]
+ },
+ "fault_packet/eval/medium/0": {
+  "question_sha": "609e16112ab1ae89",
+  "answer": [
+   42.45222567570777,
+   38.85522631431528,
+   42.0
+  ]
+ },
+ "fault_packet/eval/hard/0": {
+  "question_sha": "85b43a3b96d7f2ba",
+  "answer": [
+   29.44802639275712,
+   35.0,
+   15.603525334746429,
+   18.0
+  ]
+ },
+ "fault_packet/eval/expert/0": {
+  "question_sha": "a1ca9f1c185bd7d4",
+  "answer": [
+   17.793092615558,
+   12.232137364887281,
+   14.0,
+   9.652397015033948,
+   10.0
+  ]
+ },
+ "mv_cable_packet/eval/easy/0": {
+  "question_sha": "4a95025c0f239e9d",
+  "answer": [
+   274.0321929849311,
+   "4/0"
+  ]
+ },
+ "mv_cable_packet/eval/medium/0": {
+  "question_sha": "ea9e6b278d3b6335",
+  "answer": [
+   152.7871602506628,
+   "1/0",
+   1.5550563171075984
+  ]
+ },
+ "mv_cable_packet/eval/hard/0": {
+  "question_sha": "aee0788710b83a5d",
+  "answer": [
+   259.27518103142773,
+   "500",
+   0.5572343738886278,
+   8918.540421937105
+  ]
+ },
+ "mv_cable_packet/eval/expert/0": {
+  "question_sha": "b9524173a7cfd384",
+  "answer": [
+   451.2752470461169,
+   "750",
+   327765.89184300636,
+   "750",
+   2.088526496836068
+  ]
+ },
+ "pv_interconnect_packet/eval/easy/0": {
+  "question_sha": "e430b1bb617edb15",
+  "answer": [
+   8.08383233532934,
+   "PASS"
+  ]
+ },
+ "pv_interconnect_packet/eval/medium/0": {
+  "question_sha": "6e7007486bcf5ef4",
+  "answer": [
+   32.71604938271605,
+   7.694671143758239,
+   0.4758814900749771
+  ]
+ },
+ "pv_interconnect_packet/eval/hard/0": {
+  "question_sha": "66ead933c9d40869",
+  "answer": [
+   7.177033492822966,
+   "PASS",
+   28.741081194005798,
+   2.271512247039153
+  ]
+ },
+ "pv_interconnect_packet/eval/expert/0": {
+  "question_sha": "d894b899dbf1dba0",
+  "answer": [
+   23.49624060150376,
+   27.245218900462838,
+   "FAIL",
+   24.532010019017225,
+   1.1256483554274257,
+   0.97
+  ]
+ },
+ "transformer_packet/eval/easy/0": {
+  "question_sha": "5888b41f73f34d79",
+  "answer": [
+   70.625,
+   75.0
+  ]
+ },
+ "transformer_packet/eval/medium/0": {
+  "question_sha": "3e2f05cf3a48ea37",
+  "answer": [
+   205.75,
+   225.0,
+   300.0
+  ]
+ },
+ "transformer_packet/eval/hard/0": {
+  "question_sha": "856ce814aed4a09b",
+  "answer": [
+   348.4,
+   500.0,
+   1200.0,
+   2000.0
+  ]
+ },
+ "transformer_packet/eval/expert/0": {
+  "question_sha": "1d573232cce9fdcd",
+  "answer": [
+   180.85,
+   225.0,
+   600.0,
+   800.0,
+   1.1364903206134562,
+   "2/0"
+  ]
+ },
+ "cooling_tower_packet/eval/easy/0": {
+  "question_sha": "c45f039c64ca54a4",
+  "answer": [
+   1992.1739130434783,
+   398.4347826086956
+  ]
+ },
+ "cooling_tower_packet/eval/medium/0": {
+  "question_sha": "ac9058a0262b9d65",
+  "answer": [
+   2042.9166666666667,
+   88.64902003326824,
+   "CTM-175"
+  ]
+ },
+ "cooling_tower_packet/eval/hard/0": {
+  "question_sha": "d64cd656b3f9c497",
+  "answer": [
+   63.5039824414111,
+   "CTM-120",
+   2.6233495146546923,
+   3.2063160734668466
+  ]
+ },
+ "cooling_tower_packet/eval/expert/0": {
+  "question_sha": "e30b0fb5c7c29f6d",
+  "answer": [
+   12560.035951287451,
+   1570.0044939109314,
+   "CT-1600",
+   21.352061117188665,
+   4.239012133559514,
+   36896.36161050201
+  ]
+ },
+ "lcc_packet/eval/easy/0": {
+  "question_sha": "a6b29fc9efd468e7",
+  "answer": [
+   16.073666312880583,
+   1386755.5611437722
+  ]
+ },
+ "lcc_packet/eval/medium/0": {
+  "question_sha": "5d15d5a941faac91",
+  "answer": [
+   1101001.137195095,
+   1353221.3339879694,
+   "A"
+  ]
+ },
+ "lcc_packet/eval/hard/0": {
+  "question_sha": "722ee2a3c0e5ad7e",
+  "answer": [
+   2276535.1423690775,
+   1873871.1401442748,
+   1699887.3663572753,
+   "C"
+  ]
+ },
+ "lcc_packet/eval/expert/0": {
+  "question_sha": "68959ca13ec485d3",
+  "answer": [
+   2898168.996840255,
+   1867324.2491379003,
+   2596475.448973114,
+   "B",
+   3.4842238326744153,
+   7.607994842037395
+  ]
+ },
+ "flushing_packet/eval/easy/0": {
+  "question_sha": "533edae6d6e392cf",
+  "answer": [
+   16.438839090843363,
+   599.0427277835208
+  ]
+ },
+ "flushing_packet/eval/medium/0": {
+  "question_sha": "03fbd26184d1962d",
+  "answer": [
+   51.63181136796535,
+   "FP-3",
+   6518.219272475981
+  ]
+ },
+ "flushing_packet/eval/hard/0": {
+  "question_sha": "e445844d282adf7b",
+  "answer": [
+   935.5700275685939,
+   "FP-3",
+   1761.4995040972,
+   48.969686213902165
+  ]
+ },
+ "flushing_packet/eval/expert/0": {
+  "question_sha": "f813adec67d02fd7",
+  "answer": [
+   218.24539151530294,
+   "FP-3",
+   863.5645548762211,
+   0.3956851271316167,
+   96.02837850223578,
+   11.28842555393753
+  ]
+ },
+ "fire_mesh_packet/eval/easy/0": {
+  "question_sha": "7fddcb5ae3dc4131",
+  "answer": [
+   1.2653600803027698,
+   0.12653600803027698
+  ]
+ },
+ "fire_mesh_packet/eval/medium/0": {
+  "question_sha": "62ca72ba0658470a",
+  "answer": [
+   1.185718782649931,
+   0.1,
+   420750
+  ]
+ },
+ "fire_mesh_packet/eval/hard/0": {
+  "question_sha": "4653b00f3908b14c",
+  "answer": [
+   3300.0,
+   1.545993653892121,
+   25.76656089820202,
+   "fine"
+  ]
+ },
+ "fire_mesh_packet/eval/expert/0": {
+  "question_sha": "d52221e298382a0c",
+  "answer": [
+   4750.049652799305,
+   1.7880067394021497,
+   0.1,
+   302975,
+   4.470016848505374,
+   "coarse"
+  ]
+ },
+ "steel_fire_packet/eval/easy/0": {
+  "question_sha": "ba0118a7c0f3ce58",
+  "answer": [
+   678.4273315131342,
+   474.67171031368815
+  ]
+ },
+ "steel_fire_packet/eval/medium/0": {
+  "question_sha": "7f10d3795463746f",
+  "answer": [
+   269.7325223617117,
+   795.5507768948233,
+   787.4973925090874
+  ]
+ },
+ "steel_fire_packet/eval/hard/0": {
+  "question_sha": "f8d9ba25fcb17916",
+  "answer": [
+   150.9564408182486,
+   0.7226648197293842,
+   688.6086473675667,
+   17.386365336774066
+  ]
+ },
+ "steel_fire_packet/eval/expert/0": {
+  "question_sha": "4b5ac459ec550cb5",
+  "answer": [
+   636.0253347937535,
+   102.45901639344262,
+   1.0354669172670636,
+   305.26674294008325,
+   25.0
+  ]
+ },
+ "roof_deck_packet/eval/easy/0": {
+  "question_sha": "31c93fbc2a5094d7",
+  "answer": [
+   80,
+   "B20"
+  ]
+ },
+ "roof_deck_packet/eval/medium/0": {
+  "question_sha": "4e218c3730e07c4f",
+  "answer": [
+   56,
+   "B20",
+   164.21052631578948
+  ]
+ },
+ "roof_deck_packet/eval/hard/0": {
+  "question_sha": "5d43db3101a5c423",
+  "answer": [
+   98,
+   "B22",
+   417.14285714285717,
+   "F4"
+  ]
+ },
+ "roof_deck_packet/eval/expert/0": {
+  "question_sha": "40087dd812e90d6b",
+  "answer": [
+   47.5962493969336,
+   "B22",
+   393.56470588235294,
+   "B22",
+   "F3"
+  ]
+ },
+ "bolt_connection_packet/eval/easy/0": {
+  "question_sha": "598e8d9e1a9f157d",
+  "answer": [
+   89.46175954949061,
+   138.86015625
+  ]
+ },
+ "bolt_connection_packet/eval/medium/0": {
+  "question_sha": "cf42edea1f6c027e",
+  "answer": [
+   151.5327581504952,
+   183.7265625,
+   143.8136311128714
+  ]
+ },
+ "bolt_connection_packet/eval/hard/0": {
+  "question_sha": "93c4f6610d4b745f",
+  "answer": [
+   110.87172845388974,
+   89.85,
+   116.92012499999998,
+   "B"
+  ]
+ },
+ "bolt_connection_packet/eval/expert/0": {
+  "question_sha": "ba8b9635b9492e19",
+  "answer": [
+   56.202230913834775,
+   123.87051770938872,
+   142.43203125,
+   285.34078124999996,
+   "A",
+   4.0
+  ]
+ },
+ "wind_cc_packet/eval/easy/0": {
+  "question_sha": "78d1446edc3789c9",
+  "answer": [
+   3.9787623200000004,
+   6.35806218736
+  ]
+ },
+ "wind_cc_packet/eval/medium/0": {
+  "question_sha": "51a51cda58e34fae",
+  "answer": [
+   2.98712448,
+   1.499966740853113,
+   4.265529310609927
+  ]
+ },
+ "wind_cc_packet/eval/hard/0": {
+  "question_sha": "6eedf9f780bd1e80",
+  "answer": [
+   66.222324,
+   3.2,
+   211.08365775,
+   759.9011678999999
+  ]
+ },
+ "wind_cc_packet/eval/expert/0": {
+  "question_sha": "2e9cb150499c881c",
+  "answer": [
+   2.252861254144371,
+   3.2,
+   6.472470383156779,
+   1.5890364965555082,
+   "C3"
+  ]
+ },
+ "coil_packet/eval/easy/0": {
+  "question_sha": "2bb48da16cc84dc2",
+  "answer": [
+   0.013694952501495194,
+   1857.8785763814171
+  ]
+ },
+ "coil_packet/eval/medium/0": {
+  "question_sha": "cb0257102b45bd32",
+  "answer": [
+   0.010232919296382495,
+   53.722355912591155,
+   168.83079782199792
+  ]
+ },
+ "coil_packet/eval/hard/0": {
+  "question_sha": "c95ed5064f37393c",
+  "answer": [
+   0.009691299674489128,
+   295.396166853597,
+   69.19408393515684,
+   65.21591322823454
+  ]
+ },
+ "coil_packet/eval/expert/0": {
+  "question_sha": "da1ecf98876af066",
+  "answer": [
+   26.19626168224299,
+   61.9252190026623,
+   268.48791147716275,
+   153.25322588323422,
+   165.87159861581074,
+   "CC-F"
+  ]
+ },
+ "refrigeration_packet/eval/easy/0": {
+  "question_sha": "8eaa286b679caeb5",
+  "answer": [
+   90.70714550166605,
+   3.067339860654981
+  ]
+ },
+ "refrigeration_packet/eval/medium/0": {
+  "question_sha": "e6e44cc9e7565000",
+  "answer": [
+   2.26754414543559,
+   100.68605705058717,
+   3.456287893219974
+  ]
+ },
+ "refrigeration_packet/eval/hard/0": {
+  "question_sha": "f08edd13dcc35d57",
+  "answer": [
+   0.6885593220338981,
+   47.02715373303557,
+   138.02715373303556,
+   1.9350522576082347
+  ]
+ },
+ "refrigeration_packet/eval/expert/0": {
+  "question_sha": "d8faa3677803eb84",
+  "answer": [
+   196.8220176730486,
+   131.68917843056082,
+   68.92168028805564,
+   977.2192909753373,
+   4.572443417124142,
+   "CP-3"
+  ]
+ },
+ "hx_packet/eval/easy/0": {
+  "question_sha": "935075ad26796f05",
+  "answer": [
+   907.8,
+   56.88086045066421
+  ]
+ },
+ "hx_packet/eval/medium/0": {
+  "question_sha": "95147931f9d09897",
+  "answer": [
+   6363.78,
+   110.99216400911162,
+   2695.9064964734075
+  ]
+ },
+ "hx_packet/eval/hard/0": {
+  "question_sha": "6d7e2551897c2c9c",
+  "answer": [
+   25.50054387623794,
+   0.9733785511681811,
+   38.155854436410124,
+   "ST-3"
+  ]
+ },
+ "hx_packet/eval/expert/0": {
+  "question_sha": "b50a00d0ddf3573d",
+  "answer": [
+   5391.21,
+   116.0236090225564,
+   0.9177857150390412,
+   1448.0091716535965,
+   "ST-3",
+   129.41361557032337
+  ]
+ },
+ "bearing_packet/eval/easy/0": {
+  "question_sha": "b3dd1963ccc15e9d",
+  "answer": [
+   48.03440690825911,
+   "NU208"
+  ]
+ },
+ "bearing_packet/eval/medium/0": {
+  "question_sha": "60b8326b6f63abe2",
+  "answer": [
+   9.667747252747253,
+   7154.96271849137,
+   90.56267189766206
+  ]
+ },
+ "bearing_packet/eval/hard/0": {
+  "question_sha": "365c0b80c2b8d515",
+  "answer": [
+   1235.744680851064,
+   52.645578973213205,
+   70.49579950731069,
+   "NU211"
+  ]
+ },
+ "bearing_packet/eval/expert/0": {
+  "question_sha": "424a151379a4c947",
+  "answer": [
+   1848.0000000000002,
+   28.48852858497341,
+   1.3874783351773332,
+   3.0444551440240186,
+   "6212",
+   13142.302222395672
+  ]
+ },
+ "relay_packet/eval/easy/0": {
+  "question_sha": "3901c2919ee251af",
+  "answer": [
+   500.0,
+   1.051373862841717
+  ]
+ },
+ "relay_packet/eval/medium/0": {
+  "question_sha": "4b5b68d1613f7239",
+  "answer": [
+   280.0,
+   0.310355726104683,
+   0.3765595009069028
+  ]
+ },
+ "relay_packet/eval/hard/0": {
+  "question_sha": "83d99b631f106bdf",
+  "answer": [
+   1920.0,
+   0.836552522474881,
+   0.31312720582903114,
+   0.40143324263909763
+  ]
+ },
+ "relay_packet/eval/expert/0": {
+  "question_sha": "c229730ecf2e6c57",
+  "answer": [
+   840.0,
+   0.15660309774761672,
+   2.7815038259628553,
+   0.6345140863603789,
+   0.5569175070551146
+  ]
+ },
+ "ground_packet/eval/easy/0": {
+  "question_sha": "37ebded3059cd98c",
+  "answer": [
+   870.8800000000002,
+   2787.520000000001
+  ]
+ },
+ "ground_packet/eval/medium/0": {
+  "question_sha": "af4cdcf4d617e133",
+  "answer": [
+   781.4814107009712,
+   0.9666712893460429,
+   1900.0890863385819
+  ]
+ },
+ "ground_packet/eval/hard/0": {
+  "question_sha": "654482228dc6a7a1",
+  "answer": [
+   933.836,
+   0.7950712287685565,
+   5695.101234503595,
+   1150.578814180104
+  ]
+ },
+ "ground_packet/eval/expert/0": {
+  "question_sha": "f3e9e75e988a1710",
+  "answer": [
+   569.6122413793104,
+   2746.782717664198,
+   0.5343679266755051,
+   329.8203194770739,
+   115.44721084116586,
+   "G1"
+  ]
+ },
+ "motor_start_packet/eval/easy/0": {
+  "question_sha": "69fe0acbfcb52027",
+  "answer": [
+   3800.0,
+   30.410577592205986
+  ]
+ },
+ "motor_start_packet/eval/medium/0": {
+  "question_sha": "3a18558d54762690",
+  "answer": [
+   1340.0,
+   8547.008547008549,
+   13.553138885527064
+  ]
+ },
+ "motor_start_packet/eval/hard/0": {
+  "question_sha": "0fdfdc7887a4ad7a",
+  "answer": [
+   2550.0,
+   13930.348258706468,
+   15.47297399284539,
+   "AT80"
+  ]
+ },
+ "motor_start_packet/eval/expert/0": {
+  "question_sha": "7427e9c4a2290126",
+  "answer": [
+   1499.9999999999998,
+   16216.216216216219,
+   8.466819221967963,
+   "ATL",
+   8.466819221967963,
+   0.8378323183343894
+  ]
+ },
+ "timber_packet/eval/easy/0": {
+  "question_sha": "4751a0d92c796ea6",
+  "answer": [
+   1897.5000000000002,
+   989.5924032140248
+  ]
+ },
+ "timber_packet/eval/medium/0": {
+  "question_sha": "675ff98c34f60724",
+  "answer": [
+   1466.25,
+   174.6,
+   "2x14"
+  ]
+ },
+ "timber_packet/eval/hard/0": {
+  "question_sha": "beef5081fa1e3172",
+  "answer": [
+   1265.0,
+   1530000.0,
+   0.4380630533855299,
+   "2x10"
+  ]
+ },
+ "timber_packet/eval/expert/0": {
+  "question_sha": "726cba370e430da7",
+  "answer": [
+   242.66666666666669,
+   0.9751695148486428,
+   1072.686466333507,
+   0.07460063860935322,
+   "4x8"
+  ]
+ },
+ "ltb_packet/eval/easy/0": {
+  "question_sha": "391a0152908caf1c",
+  "answer": [
+   333.71999999999997,
+   474.5622631014598
+  ]
+ },
+ "ltb_packet/eval/medium/0": {
+  "question_sha": "092ca34287521204",
+  "answer": [
+   1044.3527499999998,
+   1.0610079575596816,
+   753.8249613635619
+  ]
+ },
+ "ltb_packet/eval/hard/0": {
+  "question_sha": "7deadca1b0b4e1df",
+  "answer": [
+   306.98249999999996,
+   1.2987012987012987,
+   16.945597548292913,
+   "W18x50"
+  ]
+ },
+ "ltb_packet/eval/expert/0": {
+  "question_sha": "1454ae72d253c29e",
+  "answer": [
+   216.45750000000004,
+   1.1611751643055215,
+   1.587174153332693,
+   202.5,
+   "W14x38"
+  ]
+ },
+ "treatment_packet/eval/easy/0": {
+  "question_sha": "f4b55aa9fad50277",
+  "answer": [
+   34.72222222222222,
+   30.902777777777782
+  ]
+ },
+ "treatment_packet/eval/medium/0": {
+  "question_sha": "3152135ceaf24bf1",
+  "answer": [
+   62.58283593750001,
+   89492.51101321586,
+   40.334044065387346
+  ]
+ },
+ "treatment_packet/eval/hard/0": {
+  "question_sha": "72f7417f61694120",
+  "answer": [
+   10.9123875,
+   22.81077770973668,
+   14.0,
+   2.2631340394636488
+  ]
+ },
+ "treatment_packet/eval/expert/0": {
+  "question_sha": "6db3162de833f3ff",
+  "answer": [
+   15.427625849999998,
+   125586.27499382867,
+   14.0,
+   6.5,
+   1.100283251231527,
+   "Plan B"
+  ]
+ },
+ "sludge_packet/eval/easy/0": {
+  "question_sha": "766f8ae8b97b0ef6",
+  "answer": [
+   5.209059233449477,
+   11979.821902235695
+  ]
+ },
+ "sludge_packet/eval/medium/0": {
+  "question_sha": "ae3aeb63e35196e6",
+  "answer": [
+   10.841121495327103,
+   3589.551292160641,
+   1687.0891073155012
+  ]
+ },
+ "sludge_packet/eval/hard/0": {
+  "question_sha": "016a70786588a6c4",
+  "answer": [
+   1.9580419580419581,
+   16122.964872964872,
+   335.8193561941061,
+   14822.505494505493
+  ]
+ },
+ "sludge_packet/eval/expert/0": {
+  "question_sha": "d03faead54686b21",
+  "answer": [
+   2327.1724016473895,
+   51.566098668639,
+   2472.8533939905155,
+   0.5238095238095238,
+   296.03095238095244,
+   20.0
+  ]
+ },
+ "runoff_packet/eval/easy/0": {
+  "question_sha": "ffd970845c71cca2",
+  "answer": [
+   52.229380422350545,
+   46484.14857589199
+  ]
+ },
+ "runoff_packet/eval/medium/0": {
+  "question_sha": "0998160a1b4e5eae",
+  "answer": [
+   93.09554140127389,
+   91.20927084047234,
+   143198.55521954157
+  ]
+ },
+ "runoff_packet/eval/hard/0": {
+  "question_sha": "03b9190c8ad6822c",
+  "answer": [
+   83.29213483146067,
+   1.602966007806301,
+   1.3861075725814413,
+   146.87972233992738
+  ]
+ },
+ "runoff_packet/eval/expert/0": {
+  "question_sha": "8b15fbd31c182bc9",
+  "answer": [
+   88.46153846153847,
+   1.1362387310495976,
+   1.8555399719495096,
+   330.0690829414099,
+   177.33483000594222,
+   48.0
+  ]
+ },
+ "hazen_packet/eval/easy/0": {
+  "question_sha": "5d1e3ce26391c727",
+  "answer": [
+   4.732847498163573,
+   11.732847498163572
+  ]
+ },
+ "hazen_packet/eval/medium/0": {
+  "question_sha": "20200bb88b0de1d0",
+  "answer": [
+   168.60221725537855,
+   25.180509065058985,
+   55.53100475264441
+  ]
+ },
+ "hazen_packet/eval/hard/0": {
+  "question_sha": "b52c3855f0cce5aa",
+  "answer": [
+   387.36708214861284,
+   151.44102826501495,
+   55.29332160892383,
+   799.2870433487357
+  ]
+ },
+ "hazen_packet/eval/expert/0": {
+  "question_sha": "3bb0ed164325846a",
+  "answer": [
+   "P-2",
+   33.06740716531605,
+   40.639705979852366,
+   8.992921833586221,
+   17.34627053059121,
+   18.5
+  ]
  }
 }
