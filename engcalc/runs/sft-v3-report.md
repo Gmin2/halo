@@ -1,4 +1,4 @@
-# sft-v3 eval report (AWS, RTX PRO 6000, vLLM 0.32.0, 2026-12-11/12)
+# sft-v3 eval report (AWS, RTX PRO 6000, vLLM 0.32.0, 2026-12-11/13)
 
 Main eval, 1000 items (`data/eval.jsonl`, 12 tasks), all-parts accuracy, mean ± sd over seeds 0-2, with mean output
 tokens. The first row is the headline.
@@ -9,6 +9,20 @@ tokens. The first row is the headline.
 | hard+expert | 400 | 0.901 ± 0.008, 2396 tok | **0.944 ± 0.016**, 3633 tok | 0.980, 11195 tok |
 | expert | 100 | 0.820 ± 0.020, 3155 tok | **0.913 ± 0.025**, 6853 tok | 0.953, 14675 tok |
 | building hard+expert | 200 | 0.867 ± 0.015, 2799 tok | **0.937 ± 0.035**, 5268 tok | 0.970, 12684 tok |
+
+Fresh items, 995 items (`data/eval_fresh.jsonl`), the same 12 tasks as the main eval from a seed namespace made after
+sft-v3 was trained and not used to choose it, low effort, seed 0:
+
+| slice | n | base low | sft-v3 low |
+|---|---|---|---|
+| all | 995 | 0.950, 1787 tok | **0.968**, 2202 tok |
+| easy | 300 | 0.990 | 0.980 |
+| medium | 298 | 0.960 | 0.956 |
+| hard | 297 | 0.936 | **0.980** |
+| expert | 100 | 0.840 | **0.930** |
+
+sft-v3 is right on 43 items the base model misses, and the base model on 25 that sft-v3 misses (two-sided sign test,
+p = 0.04). The gain is all on hard and expert items; easy and medium items dip slightly.
 
 Structural set, 700 items (`data/eval_struct.jsonl`, 7 tasks), seed 0:
 

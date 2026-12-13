@@ -29,6 +29,7 @@ of seeds 0 to 2: base 0.945 at 1707 output tokens, trained 0.964 at 2217. Both m
 of the eval script: temperature 0.6, top-p 0.95, max 32768 tokens.
 
 - hard and expert items, 400: 0.901 to 0.944. building packets among them, 200: 0.867 to 0.937
+- fresh items, 995 of the same 12 tasks from a seed namespace not used to choose sft-v3, seed 0: 0.950 to 0.968
 - structural set, 700 items, seed 0: 0.839 to 0.899
 - four-discipline set, 1700 items, seed 0: 0.831 to 0.869
 - 13 packets not in the training rows, 1300 items, seed 0: 0.885 to 0.924

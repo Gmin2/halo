@@ -101,3 +101,4 @@ rescored with the current grader (d1ba13d), from the recorded replies.
 - base low on the 25 reworded wind_cc expert items: 25/25 (9/25 on the old wording), so base on eval_v3 is 0.831
 - sft-v4 (second round on sft-v3: 3815 v4 rows + 3997 replay rows, lr 5e-5): eval.jsonl 0.950 / 0.956 / 0.949, struct 0.879,
   eval_v3 0.858, eval_v4 0.916, EngiBench 0.800. below sft-v3 on every engcalc set, so sft-v3 is the entry
+- fresh items (data/eval_fresh.jsonl, split fresh-dec12, 995 items, sha c200ebee5842), low, seed 0: base 0.950, sft-v3 0.968

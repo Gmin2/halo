@@ -82,6 +82,7 @@ result:
   points:
   - {label: "main eval, hard+expert, 400 items, low, seeds 0-2", baseline: 0.901, value: 0.944}
   - {label: "main eval, building packets hard+expert, 200 items, low, seeds 0-2", baseline: 0.867, value: 0.937}
+  - {label: "fresh items, 995 items from an unseen seed namespace, low, seed 0", baseline: 0.950, value: 0.968}
   - {label: "structural set, 700 items, low, seed 0", baseline: 0.839, value: 0.899}
   - {label: "four-discipline set, 1700 items, low, seed 0", baseline: 0.831, value: 0.869}
   - {label: "packets not in training, 1300 items, low, seed 0", baseline: 0.885, value: 0.924}
