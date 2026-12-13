@@ -63,4 +63,4 @@ RMSNorm and fused linear cross-entropy; PyTorch's `torch._scaled_mm`; Triton.
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @Gmin2, 2026-12-13
