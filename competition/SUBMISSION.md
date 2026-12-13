@@ -76,4 +76,4 @@ model that checks calculations against a stated basis; it is not a code complian
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @Gmin2, 2026-12-13
