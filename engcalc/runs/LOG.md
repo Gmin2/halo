@@ -94,3 +94,10 @@ rescored with the current grader (d1ba13d), from the recorded replies.
 - sft-v3: 12462 rows sha 20972bf31322 (sft-v2 rows + 4749 v3 rows, 1785 careful), 1.72x sft-v2 chars. built with the
   sft-v2 command plus runs/rs-v3/shard*/rs-*, --exclude adding data/eval_v3.jsonl, and
   --trace-sub 'wind_cc_packet=\(\s*p\s*-\s*D\s*\)=>(|p| - D)' (the clip rule was reworded after sampling)
+
+## sft-v3 and sft-v4 evals (2026-12-11/13, AWS RTX PRO 6000)
+- sft-v3: 382 steps, 587 min, 53.2M trained tokens. low effort: eval.jsonl 0.973 / 0.963 / 0.956, struct 0.899, eval_v3 0.869
+  (0.864 with the 37 timeouts of the first run counted wrong), eval_v4 0.924, EngiBench 0.792
+- base low on the 25 reworded wind_cc expert items: 25/25 (9/25 on the old wording), so base on eval_v3 is 0.831
+- sft-v4 (second round on sft-v3: 3815 v4 rows + 3997 replay rows, lr 5e-5): eval.jsonl 0.950 / 0.956 / 0.949, struct 0.879,
+  eval_v3 0.858, eval_v4 0.916, EngiBench 0.800. below sft-v3 on every engcalc set, so sft-v3 is the entry

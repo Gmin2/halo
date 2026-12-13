@@ -30,7 +30,8 @@ of the eval script: temperature 0.6, top-p 0.95, max 32768 tokens.
 
 - hard and expert items, 400: 0.901 to 0.944. building packets among them, 200: 0.867 to 0.937
 - structural set, 700 items, seed 0: 0.839 to 0.899
-- four-discipline set, 1700 items, seed 0: 0.822 to 0.864
+- four-discipline set, 1700 items, seed 0: 0.831 to 0.869
+- 13 packets not in the training rows, 1300 items, seed 0: 0.885 to 0.924
 - EngiBench, 711 items, seed 0: 0.796 to 0.792, no change
 
 ## How to reproduce
@@ -67,8 +68,8 @@ Halo and Muse Glimmer 30B. Training rows also use OpenAssistant/oasst2 and gsm8k
 
 ## Limits
 
-Low effort still trails the base model at high effort (0.988 on the main eval). Shaft, Manning, column, footing and
-spillway items dip slightly, and sheet pile shoring is not solved. Tool use was not tested. This is a single-purpose
+Low effort still trails the base model at high effort (0.988 on the main eval). A few tasks dip slightly (shaft, Manning,
+column, footing, spillway and others, listed in the writeup), and sheet pile shoring is not solved. Tool use was not tested. This is a single-purpose
 model that checks calculations against a stated basis; it is not a code compliance tool.
 
 ## Acknowledgment

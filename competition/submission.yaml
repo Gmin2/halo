@@ -83,7 +83,8 @@ result:
   - {label: "main eval, hard+expert, 400 items, low, seeds 0-2", baseline: 0.901, value: 0.944}
   - {label: "main eval, building packets hard+expert, 200 items, low, seeds 0-2", baseline: 0.867, value: 0.937}
   - {label: "structural set, 700 items, low, seed 0", baseline: 0.839, value: 0.899}
-  - {label: "four-discipline set, 1700 items, low, seed 0", baseline: 0.822, value: 0.864}
+  - {label: "four-discipline set, 1700 items, low, seed 0", baseline: 0.831, value: 0.869}
+  - {label: "packets not in training, 1300 items, low, seed 0", baseline: 0.885, value: 0.924}
   - {label: "EngiBench levels 1-2, 711 single-number items, low, seed 0", baseline: 0.796, value: 0.792}
 
 # ------------------------------------------------------------------------------------------------------------
@@ -163,7 +164,7 @@ writeup: "https://huggingface.co/spaces/Gmin2/engcalc-writeup"         # address
 artifacts: ["engcalc/runs/LOG.md", "engcalc/runs/base-v2-report.md", "engcalc/runs/sft-v2-report.md", "engcalc/runs/sft-v3-report.md"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "SUBMISSION.md holds the exact vLLM image and serve line. The repo root of the checkpoint holds the merged weights; the LoRA adapter is under adapter/. The base model is served with the same line on meta-models/Muse-Glimmer-30B --revision 1297fd7dfeac4598948a5d15886968435c81c2b7. The eval takes SEED=0, 1, 2; sampling settings (temperature 0.6, top-p 0.95, max 32768 tokens, effort low) are the defaults of the eval script and the same for both models."           # free form: anything else the judges should know
-limitations: "Low effort still trails the base model at high effort (0.988 on the main eval). Shaft, Manning, column, footing and spillway items dip slightly; sheet pile shoring is not solved. No gain on EngiBench. Tool use was not tested. Single-purpose model."     # free form: where it does not help, what it costs, what you did not test
+limitations: "Low effort still trails the base model at high effort (0.988 on the main eval). A few tasks dip slightly (shaft, Manning, column, footing, spillway and others, listed in the writeup); sheet pile shoring is not solved. No gain on EngiBench. Tool use was not tested. Single-purpose model."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
