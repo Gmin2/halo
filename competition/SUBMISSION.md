@@ -56,7 +56,8 @@ RMSNorm and fused linear cross-entropy; PyTorch's `torch._scaled_mm`; Triton.
 - Most of the gain at 1,024 and 2,048 tokens comes from skipped recompute, so it needs free memory: at 8,192 tokens,
   batch 1, the plan and its memory cuts added about 4%.
 - Peak memory is higher than the base's wherever the plan skips recompute, by design.
-- Measured on one RTX 6000 PRO only. The full fine-tune rows need eight GPUs we did not have; FP8 does not apply there.
+- The result is measured on one RTX 6000 PRO. Full fine-tuning has only a kit preview: one launch a side at 3 of the 12
+  points of muse-glimmer-30b-sft-fsdp2 on eight H200s, 1.28x, not a judged result. FP8 does not apply there.
 - The training log has no entropy metric, since no logits exist.
 
 ## Acknowledgment
