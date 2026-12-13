@@ -18,8 +18,8 @@ update this file in the same commit as the manifest, and state no number here th
 engcalc (in `engcalc/`) is a set of seeded generators for engineering calculation problems, with a checker that grades
 every number to 1% and every pick exactly. sft-v3 trains on 36 tasks: 8 single formulas and 28 packets across
 structural, civil, electrical and mechanical work, each with its design basis in the prompt. We sampled the base model on
-the training items and kept only replies the checker passed. Hard and expert packets keep a correct high-effort reply
-under 12k tokens. Every engineering row is trained as a low-effort reply with Halo's LoRA SFT
+the training items and kept only replies the checker passed. Hard and expert packets keep a correct high-effort reply,
+of at most 12k tokens where there was a choice. Every engineering row is trained as a low-effort reply with Halo's LoRA SFT
 (`scripts/training/sft.py`), with oasst2 and gsm8k rows mixed in. The aim is more careful work at low effort.
 
 ## Result

@@ -1,5 +1,5 @@
 # sft-v3: the sft-v2 recipe on Gmin2/engcalc-sft-v3 (sft-v2 rows + the v3 civil, electrical, mechanical and structural
-# packets; hard/expert packets on a high trace of at most 12k tokens, all labelled low). On stock halo run it on one
+# packets; hard/expert packets on a high trace, at most 12k tokens where possible, labelled low). On stock halo run it on one
 # B300 (peak about 112 GiB at 16k tokens).
 # Our run used one RTX PRO 6000 96 GB with the fused CE head of our opt-meta work (halo 7f3bb9e3), loss-neutral.
 # PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this>
