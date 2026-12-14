@@ -33,15 +33,32 @@ recomputing checkpointed layers. The row's config is untouched; every change is 
 
 ## Result
 
-@@RESULT@@
+2.01x, the geometric mean over the 7 measured points both sides fit: 1,365 to 2,745 tokens per second per GPU, three
+launches a side, every check of the kit passing. At 8k the largest batch that fits is 1, so its two rows are one
+measurement. At 16k and 32k ours fits at batch 1 and the base does not, so the kit leaves those points out.
+
+| point | base | ours | speedup |
+|---|---|---|---|
+| seq 1k, batch 1 | 1,400 | 3,217 | 2.30x |
+| seq 1k, largest batch that fits (8) | 1,361 | 2,564 | 1.88x |
+| seq 2k, batch 1 | 1,501 | 3,609 | 2.40x |
+| seq 2k, largest batch that fits (5) | 1,322 | 2,395 | 1.81x |
+| seq 4k, batch 1 | 1,344 | 2,764 | 2.06x |
+| seq 4k, largest batch that fits (2) | 1,333 | 2,464 | 1.85x |
+| seq 8k, batch 1 | 1,303 | 2,416 | 1.85x |
+| seq 8k, largest batch that fits (1) | 1,303 | 2,416 | 1.85x |
+
+Second results from the same branch, on 16 CPUs: 3.26x on muse-glimmer-30b-data-processing-cpu16
+and 3.76x on muse-glimmer-30b-tokenization-cpu16, with identical digests, by encoding
+raw text in bulk with gigatoken.
 
 ## How to reproduce
 
 ```bash
-@@COMMAND@@
+python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 2048x1
 ```
 
-One RTX 6000 PRO (96 GB). @@MINUTES@@
+One RTX 6000 PRO (96 GB). About 6 minutes from an empty cache, the 56 GB model download included.
 
 ## What it builds on
 
@@ -55,7 +72,8 @@ RMSNorm and fused linear cross-entropy; PyTorch's `torch._scaled_mm`; Triton.
   checkpointing change. `HALO_MUSE_GLIMMER_FP8_BASE=0` keeps the base in bf16.
 - Most of the gain at 1,024 and 2,048 tokens comes from skipped recompute, so it needs free memory: at 8,192 tokens,
   batch 1, the plan and its memory cuts added about 4%.
-- Peak memory is higher than the base's wherever the plan skips recompute, by design.
+- Peak memory is higher than the base's at batch 1 up to 4k tokens, where the plan spends free memory on speed, and
+  lower at the other points.
 - The result is measured on one RTX 6000 PRO. Full fine-tuning has only a kit preview: one launch a side at 3 of the 12
   points of muse-glimmer-30b-sft-fsdp2 on eight H200s, 1.28x, not a judged result. FP8 does not apply there.
 - The training log has no entropy metric, since no logits exist.
